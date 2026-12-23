@@ -15,6 +15,11 @@ local UI = ns.UI
 local PANEL_WIDTH = 330
 local CONTENT_WIDTH = 288
 local MAX_SKILL_CHIPS = 6
+local MAX_SUGGESTIONS = 6 -- items listed under the Item box as you type
+
+-- Looks up an item by id, link or name (the name only works if the game has
+-- seen the item). Newer game versions keep this under C_Item.
+local GetItemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
 local CONFIRM_TIME = 3 -- seconds Delete waits for the second click
 
 local panel   -- built the first time it opens
@@ -88,6 +93,117 @@ local function ReadItem(text)
         name = Clean(text)
     end
     return id, name
+end
+
+---------------------------------------------------------------------------
+-- Item suggestions: as you type in the Item box, matching items from your
+-- bags show under it. Click one (or press Enter for the first) to use it.
+--   [Light Leather]        x12
+--   [Light Leather Bracers]  x1
+---------------------------------------------------------------------------
+
+local SUGGEST_HEIGHT = 18
+
+local function PickSuggestion(entry)
+    panel.itemBox:SetText(entry.link)
+    panel.suggest:Hide()
+    panel.itemBox:ClearFocus()
+    if (panel.countBox:GetText() or "") == "" then
+        panel.countBox:SetFocus() -- next: how many
+    end
+end
+
+-- The items that match what's typed: from your bags, plus the typed name
+-- itself if the game knows that item (handy for ones you don't have yet).
+local function FindSuggestions(text)
+    local found, seen = {}, {}
+    local wanted = text:lower()
+    for _, entry in ipairs(ns.MyList.BagItems()) do
+        if entry.name:lower():find(wanted, 1, true) then
+            table.insert(found, entry)
+            seen[entry.id] = true
+            if #found >= MAX_SUGGESTIONS then
+                return found
+            end
+        end
+    end
+    if GetItemInfo then
+        local name, link = GetItemInfo(text)
+        local id = link and tonumber(link:match("item:(%d+)"))
+        if id and not seen[id] then
+            table.insert(found, 1, { id = id, name = name, link = link, count = 0 })
+        end
+    end
+    return found
+end
+
+local function ShowSuggestions()
+    local text = strtrim(panel.itemBox:GetText() or "")
+    if text:find("|H") or #text < 2 then
+        panel.suggest:Hide()
+        return
+    end
+    local found = FindSuggestions(text)
+    if #found == 0 then
+        panel.suggest:Hide()
+        return
+    end
+    for i, row in ipairs(panel.suggest.rows) do
+        local entry = found[i]
+        row.entry = entry
+        if entry then
+            row.text:SetText(entry.link)
+            row.count:SetText(entry.count > 0 and ("x" .. entry.count) or "none in bags")
+            row:Show()
+        else
+            row:Hide()
+        end
+    end
+    panel.suggest:SetHeight(#found * SUGGEST_HEIGHT + 4)
+    panel.suggest:Show()
+end
+
+local function MakeSuggestions()
+    local suggest = CreateFrame("Frame", nil, panel)
+    suggest:SetPoint("TOPLEFT", panel.itemBox, "BOTTOMLEFT", 0, -2)
+    suggest:SetPoint("TOPRIGHT", panel.itemBox, "BOTTOMRIGHT", 0, -2)
+    suggest:SetFrameLevel(panel.itemBox:GetFrameLevel() + 20)
+    suggest:EnableMouse(true)
+    ns.Skin.Panel(suggest, ns.Skin.colors.panel)
+    suggest.rows = {}
+    for i = 1, MAX_SUGGESTIONS do
+        local row = CreateFrame("Button", nil, suggest)
+        row:SetHeight(SUGGEST_HEIGHT)
+        row:SetPoint("TOPLEFT", 2, -2 - (i - 1) * SUGGEST_HEIGHT)
+        row:SetPoint("TOPRIGHT", -2, -2 - (i - 1) * SUGGEST_HEIGHT)
+        local hover = ns.Skin.Fill(row, ns.Skin.colors.buttonHover, "HIGHLIGHT")
+        hover:SetAllPoints()
+        row.count = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.count:SetPoint("RIGHT", -4, 0)
+        ns.Skin.Color(row.count, "muted")
+        row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.text:SetPoint("LEFT", 4, 0)
+        row.text:SetPoint("RIGHT", row.count, "LEFT", -4, 0)
+        row.text:SetJustifyH("LEFT")
+        row.text:SetWordWrap(false)
+        row:SetScript("OnClick", function(self)
+            if self.entry then
+                ns.Try(PickSuggestion, self.entry)
+            end
+        end)
+        suggest.rows[i] = row
+    end
+    suggest:Hide()
+    panel.suggest = suggest
+    table.insert(panel.goalFrames, suggest) -- hides when you pick another goal
+
+    -- Enter picks the first one.
+    panel.itemBox:HookScript("OnEnterPressed", function()
+        local first = suggest:IsShown() and suggest.rows[1].entry
+        if first then
+            ns.Try(PickSuggestion, first)
+        end
+    end)
 end
 
 ---------------------------------------------------------------------------
@@ -189,7 +305,7 @@ local function UpdateLive()
             panel.itemNote:SetFormattedText("You have %d in your bags now. Shift-click an item to put it in the box.",
                 count)
         else
-            panel.itemNote:SetText("Shift-click an item in your bags to put it in the box, or type its name.")
+            panel.itemNote:SetText("Start typing a name to pick from your bags, or shift-click an item in your bags.")
         end
     elseif kind == "skill" then
         local skill = Clean(panel.skillBox:GetText())
@@ -228,7 +344,7 @@ function Layout()
     end
     local kind = draft.kind
     if kind == "none" then
-        panel.noneNote:SetText("Nothing for the game to check. You tick it off yourself, or tick its steps.")
+        panel.noneNote:SetText("Nothing for the game to check. On My list, click the box beside the name when you're done.")
         y = Place(panel.noneNote, 0, y, 14)
     elseif kind == "level" then
         Place(panel.levelLabel, 0, y + 4)
@@ -403,7 +519,7 @@ local function Build()
     panel.levelNote = Goal(Note(content))
 
     panel.itemLabel = Goal(Label(content, "Item"))
-    panel.itemBox = Goal(ns.Skin.EditBox(content, CONTENT_WIDTH - 90, "Shift-click it in your bags"))
+    panel.itemBox = Goal(ns.Skin.EditBox(content, CONTENT_WIDTH - 90, "Type a name, or shift-click it"))
     panel.countLabel = Goal(Label(content, "How many"))
     panel.countBox = Goal(NumberBox(content, 50))
     panel.itemNote = Goal(Note(content))
@@ -431,13 +547,53 @@ local function Build()
         end)
     end
 
-    -- Shift-clicking an item while the Items box is being typed in puts the
-    -- item there. (The game sends item links to the chat box; we only watch.)
+    -- Items in your bags that match what you type, listed under the box.
+    MakeSuggestions()
+    panel.itemBox:HookScript("OnTextChanged", function(_, userInput)
+        if userInput then
+            ns.Try(ShowSuggestions)
+        end
+    end)
+    panel.itemBox:HookScript("OnEditFocusLost", function()
+        -- A moment later, so clicking a suggestion still counts.
+        C_Timer.After(0.2, function()
+            if not panel.itemBox:HasFocus() then
+                panel.suggest:Hide()
+            end
+        end)
+    end)
+
+    -- Shift-clicking an item in your bags while the Items goal is open puts the
+    -- item in the box. (The game sends item links toward the chat box; we only
+    -- watch.) Different game versions send them through different functions,
+    -- so we watch all of them.
+    local function TakeLink(link)
+        if not (panel:IsShown() and draft.kind == "item" and type(link) == "string"
+            and link:find("|Hitem:")) then
+            return
+        end
+        -- Leave it alone if you're typing somewhere else, like the chat box.
+        local focus = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()
+        if focus and focus ~= panel.itemBox then
+            return
+        end
+        panel.itemBox:SetText(link)
+        panel.itemBox:ClearFocus()
+        panel.suggest:Hide()
+        if (panel.countBox:GetText() or "") == "" then
+            panel.countBox:SetFocus() -- next: how many
+        end
+    end
     if ChatEdit_InsertLink then
-        hooksecurefunc("ChatEdit_InsertLink", function(link)
-            if panel:IsShown() and panel.itemBox:HasFocus() and type(link) == "string"
-                and link:find("|Hitem:") then
-                panel.itemBox:SetText(link)
+        hooksecurefunc("ChatEdit_InsertLink", TakeLink)
+    end
+    if ChatFrameUtil and ChatFrameUtil.InsertLink then
+        hooksecurefunc(ChatFrameUtil, "InsertLink", TakeLink)
+    end
+    if HandleModifiedItemClick then
+        hooksecurefunc("HandleModifiedItemClick", function(link)
+            if IsModifiedClick and IsModifiedClick("CHATLINK") then
+                TakeLink(link)
             end
         end)
     end

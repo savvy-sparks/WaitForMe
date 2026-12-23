@@ -782,6 +782,11 @@ local function RowMenu(ids, label, entry)
             table.insert(items, { label = "Info", action = function()
                 ShowInfo(entry)
             end })
+            if ns.IsInQuestLog(entry.quest.id) then
+                table.insert(items, { label = "Abandon quest", action = function()
+                    ns.AbandonQuest(entry.quest.id, label)
+                end })
+            end
         end
         return label, items
     end

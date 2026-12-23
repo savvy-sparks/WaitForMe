@@ -283,10 +283,13 @@ end
 --     { kind = "item",  target = 20, itemID = 4304, itemName = "Thick Leather" }
 --     { kind = "skill", target = 125, skill = "Leatherworking" }
 --   steps = { { text = "Farm Thick Leather", done = true }, ... },  -- ticked by you
---   checked = true,  -- only for a to-do with no goal and no steps: you ticked it
+--   checked = true,  -- you ticked the box on the to-do itself: it's done
 --   reached = true,  -- the goal was reached last time we looked (for the chat line)
 -- }
--- A to-do is done when its goal is reached and all its steps are ticked.
+-- A to-do is done when you tick its own box, or when its goal is reached and
+-- all its steps are ticked.
+-- A quest on the list can have steps too, in item.steps (same shape). They're
+-- only a checklist for you: the quest is still done when you turn it in.
 
 MyList.MAX_STEPS = 12
 
@@ -411,7 +414,59 @@ function MyList.PrintSkills()
 end
 
 -- How many of an item you're carrying.
+-- Every different item in your bags: { { id, name, link, count }, ... },
+-- sorted by name. count adds up all the stacks.
+function MyList.BagItems()
+    local byID, items = {}, {}
+    local container = C_Container
+    local NumSlots = (container and container.GetContainerNumSlots) or GetContainerNumSlots
+    if not NumSlots then
+        return items
+    end
+    local lastBag = NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4
+    for bag = 0, lastBag do
+        for slot = 1, NumSlots(bag) or 0 do
+            local id, link, count
+            if container and container.GetContainerItemInfo then
+                local info = container.GetContainerItemInfo(bag, slot)
+                if info then
+                    id, link, count = info.itemID, info.hyperlink, info.stackCount
+                end
+            elseif GetContainerItemInfo then
+                local _, stack, _, _, _, _, itemLink, _, _, itemID = GetContainerItemInfo(bag, slot)
+                id, link, count = itemID, itemLink, stack
+            end
+            local name = link and link:match("|h%[(.-)%]|h")
+            if id and name then
+                local entry = byID[id]
+                if entry then
+                    entry.count = entry.count + (count or 1)
+                else
+                    entry = { id = id, name = name, link = link, count = count or 1 }
+                    byID[id] = entry
+                    table.insert(items, entry)
+                end
+            end
+        end
+    end
+    table.sort(items, function(a, b)
+        return a.name < b.name
+    end)
+    return items
+end
+
 local function BagCount(goal)
+    -- Typed only a name, and the game didn't know the item then: look for it in
+    -- your bags by name, and remember which item it is once it shows up.
+    if not goal.itemID and goal.itemName then
+        local wanted = goal.itemName:lower()
+        for _, entry in ipairs(MyList.BagItems()) do
+            if entry.name:lower() == wanted then
+                goal.itemID, goal.itemName = entry.id, entry.name
+                break
+            end
+        end
+    end
     local item = goal.itemID or goal.itemName
     if not item then
         return 0
@@ -454,9 +509,12 @@ function MyList.IsDone(item, done)
     if not todo then
         return (done or ns.Compare.MyQuestSets().done)[item.id] == true
     end
+    if todo.checked then
+        return true
+    end
     local steps = todo.steps or {}
     if not todo.goal and #steps == 0 then
-        return todo.checked == true
+        return false
     end
     if todo.goal and not MyList.GoalReached(todo.goal) then
         return false
@@ -491,37 +549,65 @@ function MyList.UpdateToDo(id, todo)
     end
 end
 
-local function GetToDo(id)
+local function GetItem(id)
     local index = MyList.Find(id)
-    local item = index and MyList.Get()[index]
+    return index and MyList.Get()[index]
+end
+
+local function GetToDo(id)
+    local item = GetItem(id)
     return item and item.todo
 end
 
--- Ticks or unticks step number n of a to-do.
+-- The steps of a to-do or a quest on the list (an empty table if none).
+-- With create, makes the table so steps can be added.
+function MyList.Steps(item, create)
+    local holder = item.todo or item
+    if create then
+        holder.steps = holder.steps or {}
+    end
+    return holder.steps or {}
+end
+
+-- Ticks or unticks step number n of a to-do or a quest.
 function MyList.ToggleStep(id, n)
-    local todo = GetToDo(id)
-    local step = todo and todo.steps and todo.steps[n]
+    local item = GetItem(id)
+    local step = item and MyList.Steps(item)[n]
     if step then
         step.done = not step.done or nil
     end
 end
 
--- Adds a step to the end of a to-do. Returns false if it already has as many
--- as it can.
+-- Adds a step to the end of a to-do or a quest. Returns false if it already
+-- has as many as it can.
 function MyList.AddStep(id, text)
-    local todo = GetToDo(id)
-    if not todo then
+    local item = GetItem(id)
+    if not item then
         return false
     end
-    todo.steps = todo.steps or {}
-    if #todo.steps >= MyList.MAX_STEPS then
+    local steps = MyList.Steps(item, true)
+    if #steps >= MyList.MAX_STEPS then
         return false
     end
-    table.insert(todo.steps, { text = text })
+    table.insert(steps, { text = text })
     return true
 end
 
--- Ticks or unticks a to-do that has no goal and no steps.
+-- Takes the ticked steps off a quest or to-do. Returns how many.
+function MyList.RemoveTickedSteps(id)
+    local item = GetItem(id)
+    local steps = item and MyList.Steps(item) or {}
+    local removed = 0
+    for n = #steps, 1, -1 do
+        if steps[n].done then
+            table.remove(steps, n)
+            removed = removed + 1
+        end
+    end
+    return removed
+end
+
+-- Ticks or unticks the box on a to-do itself.
 function MyList.ToggleChecked(id)
     local todo = GetToDo(id)
     if todo then

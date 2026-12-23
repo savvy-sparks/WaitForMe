@@ -213,7 +213,7 @@ function UI.BuildMyListPage(f)
         .. "the game can check for you."
     AddTip(page.newToDo)
 
-    -- Show [All (12)] [High (3)] [Normal (8)] [Low (1)]        [Find any quest]
+    -- Show [All (12)] [High (3)] [Normal (8)] [Low (1)]
     page.showLabel = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     page.showLabel:SetPoint("TOPLEFT", 18, -118)
     page.showLabel:SetText("Show")
@@ -248,9 +248,11 @@ function UI.BuildMyListPage(f)
         page.chips[i] = chip
     end
 
+    -- Its own row, so nothing overlaps in a narrow window:
+    -- [Search quests to add      x] [Dungeons] [x]
     -- Search: find any quest in the game and add it.
-    local search = ns.Skin.EditBox(page, 160, "Search quests to add")
-    search:SetPoint("TOPRIGHT", -18, -113)
+    local search = ns.Skin.EditBox(page, 220, "Search quests to add")
+    search:SetPoint("TOPLEFT", 18, -141)
     search:HookScript("OnTextChanged", function()
         ns.Try(UI.RenderMyList, true)
     end)
@@ -262,9 +264,27 @@ function UI.BuildMyListPage(f)
     ns.Skin.AddClearButton(search)
     page.search = search
 
-    ns.Skin.Divider(page, 140, 10, 10)
+    -- Dungeons: pick one to see all its quests.
+    page.dungeonButton = UI.MakeButton(page, 110, "Dungeons", function()
+        ns.Try(UI.ShowDungeonMenu)
+    end)
+    page.dungeonButton:SetHeight(20)
+    page.dungeonButton:SetPoint("LEFT", search, "RIGHT", 6, 0)
+    page.dungeonButton.tip = "Pick a dungeon to see all its quests."
+    AddTip(page.dungeonButton)
+    -- The x beside a picked dungeon: back to My list.
+    page.dungeonClear = UI.MakeButton(page, 22, "×", function()
+        UI.ClearDungeon()
+    end)
+    page.dungeonClear:SetHeight(20)
+    page.dungeonClear:SetPoint("LEFT", page.dungeonButton, "RIGHT", 4, 0)
+    page.dungeonClear.tip = "Back to My list."
+    AddTip(page.dungeonClear)
+    page.dungeonClear:Hide()
+
+    ns.Skin.Divider(page, 168, 10, 10)
     page.scroll = ns.Skin.ScrollFrame(page)
-    page.scroll:SetPoint("TOPLEFT", 16, -148)
+    page.scroll:SetPoint("TOPLEFT", 16, -176)
     page.scroll:SetPoint("BOTTOMRIGHT", -28, 40)
     page.content = page.scroll.content
     local bottomLine = ns.Skin.Divider(page, 0)
@@ -286,6 +306,9 @@ function UI.BuildMyListPage(f)
     page.footer:SetJustifyH("LEFT")
 
     page:SetScript("OnHide", function()
+        -- Closing the window (or another tab) leaves the dungeon: My list
+        -- shows again next time.
+        UI.ClearDungeon(true)
         UI.HideMenu()
         if stepInput then
             stepInput:Hide()
@@ -381,17 +404,31 @@ end
 -- Rows
 ---------------------------------------------------------------------------
 
--- Clicking a to-do's step (or its one tick box) ticks it, and says so in chat
--- when that finishes the to-do.
-local function TickToDo(id, step)
+-- Clicking a step (of a to-do or a quest), or the box on a to-do itself,
+-- ticks it, and says so in chat when that finishes the to-do.
+local function TickItem(id, step)
     local index = ns.MyList.Find(id)
     local item = index and ns.MyList.Get()[index]
-    if not (item and item.todo) then
+    if not item then
+        return
+    end
+    if not item.todo then
+        -- A quest's step: just a checklist, the quest itself isn't touched.
+        if step then
+            ns.MyList.ToggleStep(id, step)
+            UI.RenderMyList()
+        end
         return
     end
     local wasDone = ns.MyList.IsDone(item)
     if step then
         ns.MyList.ToggleStep(id, step)
+    elseif wasDone and not item.todo.checked then
+        -- Finished by itself (goal reached, every step ticked): unticking the
+        -- box can't undo that.
+        ns.Print("%s finished by itself: the goal is reached and every step is ticked. "
+            .. "Untick a step to open it again.", item.todo.title or "This task")
+        return
     else
         ns.MyList.ToggleChecked(id)
     end
@@ -410,7 +447,7 @@ end
 function UI.ShowStepInput(id)
     local index = ns.MyList.Find(id)
     local item = index and ns.MyList.Get()[index]
-    if not (item and item.todo) then
+    if not item then
         return
     end
     if not stepInput then
@@ -460,7 +497,9 @@ function UI.ShowStepInput(id)
         end)
     end
     stepInput.id = id
-    stepInput.title:SetText("Add a step to " .. (item.todo.title or "your task"))
+    local itemName = item.todo and (item.todo.title or "your task")
+        or ns.QuestData.GetName(item.id) or "this quest"
+    stepInput.title:SetText("Add a step to " .. itemName)
     stepInput.box:SetText("")
     -- Open just below the mouse.
     local x, y = GetCursorPosition()
@@ -572,20 +611,22 @@ local function GetRow(i)
             ns.Try(ns.QuestData.ShowInfo, id)
             return
         end
-        -- To-do steps: "wfmstep:todo3:2" is step 2; "wfmcheck:todo3" is its one tick box.
-        local todoID, step = link:match("^wfmstep:(%w+):(%d+)")
-        if todoID then
-            ns.Try(TickToDo, todoID, tonumber(step))
+        -- Steps: "wfmstep:todo3:2" is step 2 of a to-do, "wfmstep:783:1" step 1
+        -- of quest 783. "wfmcheck:todo3" is the box on the to-do itself.
+        -- A quest's id is a number; a to-do's is text.
+        local itemID, step = link:match("^wfmstep:(%w+):(%d+)")
+        if itemID then
+            ns.Try(TickItem, tonumber(itemID) or itemID, tonumber(step))
             return
         end
-        todoID = link:match("^wfmcheck:(%w+)")
-        if todoID then
-            ns.Try(TickToDo, todoID)
+        itemID = link:match("^wfmcheck:(%w+)")
+        if itemID then
+            ns.Try(TickItem, itemID)
             return
         end
-        todoID = link:match("^wfmaddstep:(%w+)")
-        if todoID then
-            ns.Try(UI.ShowStepInput, todoID)
+        itemID = link:match("^wfmaddstep:(%w+)")
+        if itemID then
+            ns.Try(UI.ShowStepInput, tonumber(itemID) or itemID)
         end
     end)
     -- Right-click for the menu; drag to move.
@@ -735,6 +776,23 @@ local function MemberStatus(member, quest, mine)
         .. "need Wait For Me) and it stays up to date while you're grouped."):format(member.name)
 end
 
+-- Adds the steps of a to-do or quest to lines, each with a box you click to
+-- tick, then "+ Add a step" to add one without opening a form.
+--   [x] Farm Thick Leather
+--   [ ] Craft 20 Heavy Armor Kits
+--   + Add a step
+local function AddStepLines(lines, item)
+    local steps = ns.MyList.Steps(item)
+    for n, step in ipairs(steps) do
+        local box = step.done and BOX_TICKED or BOX_EMPTY
+        local text = step.done and H.Extra(step.text) or step.text
+        table.insert(lines, ("|Hwfmstep:%s:%d|h%s %s|h"):format(item.id, n, box, text))
+    end
+    if #steps < ns.MyList.MAX_STEPS then
+        table.insert(lines, ("|Hwfmaddstep:%s|h%s+ Add a step|r|h"):format(item.id, ns.Skin.AccentCode()))
+    end
+end
+
 -- The lines under a quest:
 --   Can pick it up · The Barrens · from Divinley
 --   your objectives, if it's in your log ("Razormane Backstabber slain: 2/5")
@@ -801,14 +859,14 @@ local function Notes(item, quest, standing, done)
     if more then
         table.insert(lines, more)
     end
+    -- Your own steps for this quest, ticked by you.
+    AddStepLines(lines, item)
     return table.concat(lines, "\n")
 end
 
--- The lines under a to-do: its goal, live from the game, then its steps,
--- each with a box you click to tick.
+-- The lines under a to-do: its goal, live from the game, then its steps.
 --   Goal: Leatherworking 87 / 125
 --   [x] Farm Thick Leather
---   [ ] Craft 20 Heavy Armor Kits
 local function ToDoNotes(item, isDone)
     local todo = item.todo
     local lines = {}
@@ -820,22 +878,7 @@ local function ToDoNotes(item, isDone)
             table.insert(lines, "Goal: " .. text)
         end
     end
-    local steps = todo.steps or {}
-    for n, step in ipairs(steps) do
-        local box = step.done and BOX_TICKED or BOX_EMPTY
-        local text = step.done and H.Extra(step.text) or step.text
-        table.insert(lines, ("|Hwfmstep:%s:%d|h%s %s|h"):format(item.id, n, box, text))
-    end
-    -- Nothing the game can check and no steps: one box to tick when it's done.
-    if not todo.goal and #steps == 0 then
-        local text = todo.checked and H.Extra("Done. Click to untick.") or "Click the box when it's done."
-        table.insert(lines, ("|Hwfmcheck:%s|h%s %s|h"):format(item.id,
-            todo.checked and BOX_TICKED or BOX_EMPTY, text))
-    end
-    -- "+ Add a step", to add one without opening the form.
-    if #steps < ns.MyList.MAX_STEPS then
-        table.insert(lines, ("|Hwfmaddstep:%s|h%s+ Add a step|r|h"):format(item.id, ns.Skin.AccentCode()))
-    end
+    AddStepLines(lines, item)
     if #lines == 0 then
         return ""
     end
@@ -886,6 +929,17 @@ local function RowMenu(item, name, quest, standing)
             table.insert(items, { label = "Info", action = function()
                 ns.QuestData.ShowInfo(id, InfoStatus(quest, standing))
             end })
+            if #ns.MyList.Steps(item) > 0 then
+                table.insert(items, { label = "Remove ticked steps", action = function()
+                    ns.MyList.RemoveTickedSteps(id)
+                    UI.RenderMyList()
+                end })
+            end
+            if ns.IsInQuestLog(id) then
+                table.insert(items, { label = "Abandon quest", action = function()
+                    ns.AbandonQuest(id, name)
+                end })
+            end
         end
         return name, items
     end
@@ -935,11 +989,12 @@ local function ShowMessage(text, y)
     return y + page.message:GetStringHeight() + 12
 end
 
--- Draws search results: any quest your race and class can do, whose name
--- contains what you typed. Quests you haven't done come first, then by level.
-local function RenderSearch(query, listWidth, sets)
+-- Draws a list of quests to add (search results, or a dungeon's quests): the
+-- ones in ids your race and class can do. Quests you haven't done come first,
+-- then by level. query is what you typed, for the messages (nil for a dungeon).
+local function RenderSearch(ids, query, listWidth, sets)
     local found = {}
-    for _, id in ipairs(ns.QuestData.Search(query)) do
+    for _, id in ipairs(ids) do
         local quest = ns.QuestData.Get(id)
         if quest and ns.Compare.CanIDo(quest) then
             table.insert(found, { quest = quest, standing = ns.Compare.MyStanding(quest, sets) })
@@ -999,6 +1054,14 @@ local function RenderSearch(query, listWidth, sets)
         page.results[i]:Hide()
     end
 
+    if not query then
+        if #found == 0 then
+            y = ShowMessage("None of this dungeon's quests are for your race and class.", y)
+        end
+        page.footer:SetText(("%d quests for %s that your race and class can do. "
+            .. "Click × beside its name to go back to My list."):format(#found, page.dungeon))
+        return y
+    end
     if #found == 0 then
         y = ShowMessage(("No quests found for \"%s\"."):format(query), y)
     elseif #found > shown then
@@ -1006,6 +1069,87 @@ local function RenderSearch(query, listWidth, sets)
     end
     page.footer:SetText("Search covers every quest your race and class can do. Clear the box to see My list.")
     return y
+end
+
+-- Remembers the picked dungeon (nil for none) and shows it on its button,
+-- with the x beside it while one is picked.
+local function SetDungeon(name)
+    page.dungeon = name
+    local button = page.dungeonButton
+    button:SetText(name or "Dungeons")
+    button:SetWidth(math.max(110, button:GetFontString():GetStringWidth() + 20))
+    button:SetStyle(name and "accent" or nil)
+    page.dungeonClear:SetShown(name ~= nil)
+end
+
+-- Shows a dungeon's quests in place of My list, or My list again with nil.
+local function ShowDungeon(name)
+    SetDungeon(name)
+    if name and (page.search:GetText() or "") ~= "" then
+        page.search:SetText("") -- redraws by itself
+    else
+        UI.RenderMyList(true)
+    end
+end
+
+-- Back to My list. quiet: only forget the dungeon, don't redraw (the page
+-- is closing).
+function UI.ClearDungeon(quiet)
+    if not (page and page.dungeon) then
+        return
+    end
+    if quiet then
+        SetDungeon(nil)
+    else
+        ShowDungeon(nil)
+    end
+end
+
+-- The dungeon menu: every dungeon with quests your race and class can do,
+-- easiest first, with its quests' level range. "Back to My list" on top while
+-- one is showing.
+function UI.ShowDungeonMenu()
+    local list = {}
+    for name, ids in pairs(ns.QuestData.Dungeons()) do
+        local low, high, count = nil, nil, 0
+        for _, id in ipairs(ids) do
+            local quest = ns.QuestData.Get(id)
+            if quest and ns.Compare.CanIDo(quest) then
+                count = count + 1
+                local level = quest.level
+                if level and level > 0 then
+                    low = math.min(low or level, level)
+                    high = math.max(high or level, level)
+                end
+            end
+        end
+        if count > 0 then
+            table.insert(list, { name = name, low = low or 0, high = high or 0 })
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.low ~= b.low then
+            return a.low < b.low
+        end
+        return a.name < b.name
+    end)
+    local items = {}
+    if page.dungeon then
+        table.insert(items, { label = "Back to My list", action = function()
+            ShowDungeon(nil)
+        end })
+    end
+    for _, dungeon in ipairs(list) do
+        local range = ""
+        if dungeon.low > 0 then
+            range = dungeon.low == dungeon.high and ("  (%d)"):format(dungeon.low)
+                or ("  (%d-%d)"):format(dungeon.low, dungeon.high)
+        end
+        table.insert(items, { label = dungeon.name .. range, action = function()
+            ShowDungeon(dungeon.name)
+        end })
+    end
+    UI.ShowMenu("Pick a dungeon", items)
 end
 
 function UI.RenderMyList(resetScroll)
@@ -1059,8 +1203,23 @@ function UI.RenderMyList(resetScroll)
         page.message:Hide()
     end
 
-    -- Typing in the search box shows search results instead of the list.
+    -- Typing in the search box shows search results instead of the list;
+    -- picking a dungeon shows its quests. Typing a search leaves the dungeon.
     local query = strtrim(page.search:GetText() or "")
+    if query ~= "" and page.dungeon then
+        SetDungeon(nil)
+    end
+    if page.dungeon then
+        for _, row in ipairs(page.rows) do
+            row:Hide()
+        end
+        local y = RenderSearch(ns.QuestData.Dungeons()[page.dungeon] or {}, nil, listWidth, sets)
+        page.content:SetHeight(math.max(1, y))
+        if resetScroll then
+            page.scroll:ScrollToTop()
+        end
+        return
+    end
     if query ~= "" then
         for _, row in ipairs(page.rows) do
             row:Hide()
@@ -1072,7 +1231,7 @@ function UI.RenderMyList(resetScroll)
             end
             y = ShowMessage("Keep typing a quest's name...", 0)
         else
-            y = RenderSearch(query, listWidth, sets)
+            y = RenderSearch(ns.QuestData.Search(query), query, listWidth, sets)
         end
         page.content:SetHeight(math.max(1, y))
         if resetScroll then
@@ -1164,7 +1323,8 @@ function UI.RenderMyList(resetScroll)
             H.SetStatusIcon(row.myBadge.icon, standing.state)
             local tip
             if todo then
-                tip = isDone and "You've finished this." or "Your own task. Tick its steps as you go."
+                tip = isDone and "You've finished this. Click the box beside the name to untick it."
+                    or "Your own task. Click the box beside the name when you're done, or tick off the steps as you go."
             elseif quest then
                 tip = H.StatusSentence(me, standing, id, true)
             else
@@ -1173,8 +1333,10 @@ function UI.RenderMyList(resetScroll)
             row.myBadge.tip = { state = standing.state, text = tip }
             row.text:SetWidth(listWidth - textLeft - buttonSpace)
             if todo then
-                row.text:SetText(("%s%d. %s%s"):format(isDone and DONE_COLOR or "", position, name,
-                    isDone and "|r" or ""))
+                -- "[box] 3. Leatherworking to 115": click the box (or the name)
+                -- to tick the whole task off.
+                row.text:SetText(("|Hwfmcheck:%s|h%s %s%d. %s%s|h"):format(id, isDone and BOX_TICKED or BOX_EMPTY,
+                    isDone and DONE_COLOR or "", position, name, isDone and "|r" or ""))
             elseif isDone then
                 row.text:SetText(("%s%d. [%s] %s|r"):format(DONE_COLOR, position,
                     (quest and quest.level and quest.level > 0) and quest.level or "?", name))

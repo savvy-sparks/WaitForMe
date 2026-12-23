@@ -80,6 +80,23 @@ function QuestData.Search(text)
     return ids
 end
 
+-- Every dungeon (and raid) with quests: { ["Gnomeregan"] = { id, id, ... }, ... }.
+-- Made the first time it's asked for.
+local dungeons
+function QuestData.Dungeons()
+    if dungeons then
+        return dungeons
+    end
+    dungeons = {}
+    for id, quest in pairs(ns.Data and ns.Data.quests or EMPTY) do
+        if quest.kind == "dungeon" and quest.name and quest.group then
+            dungeons[quest.group] = dungeons[quest.group] or {}
+            table.insert(dungeons[quest.group], id)
+        end
+    end
+    return dungeons
+end
+
 ---------------------------------------------------------------------------
 -- NPCs, objects, items, zones and factions
 ---------------------------------------------------------------------------

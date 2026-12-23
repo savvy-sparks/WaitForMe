@@ -145,6 +145,46 @@ function ns.ShareQuest(questID, name)
     ns.Print("Sharing %s with your group.", name or "the quest")
 end
 
+-- True if this quest is in your quest log right now.
+function ns.IsInQuestLog(questID)
+    return FindLogIndex(questID) ~= nil
+end
+
+-- Abandons a quest in your log, like the quest log's Abandon button: the game
+-- asks "Abandon <quest>?" first, and nothing happens unless you click Accept.
+function ns.AbandonQuest(questID, name)
+    local index = FindLogIndex(questID)
+    if not index then
+        ns.Print("%s isn't in your quest log anymore.", name or "That quest")
+        return
+    end
+    local title
+    if C_QuestLog and C_QuestLog.SetAbandonQuest then
+        -- Newer game versions.
+        C_QuestLog.SetSelectedQuest(questID)
+        C_QuestLog.SetAbandonQuest()
+        title = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(questID)
+    elseif SetAbandonQuest then
+        -- Older game versions.
+        SelectQuestLogEntry(index)
+        SetAbandonQuest()
+        title = GetAbandonQuestName and GetAbandonQuestName()
+    else
+        ns.Print("This version of the game won't let addons abandon quests. Use your quest log's Abandon button.")
+        return
+    end
+    title = title or name
+    -- Quests that gave you items ask about the items too, like the quest log does.
+    local items = GetAbandonQuestItems and GetAbandonQuestItems()
+    if items and StaticPopupDialogs["ABANDON_QUEST_WITH_ITEMS"] then
+        StaticPopup_Hide("ABANDON_QUEST")
+        StaticPopup_Show("ABANDON_QUEST_WITH_ITEMS", title, items)
+    else
+        StaticPopup_Hide("ABANDON_QUEST_WITH_ITEMS")
+        StaticPopup_Show("ABANDON_QUEST", title)
+    end
+end
+
 -- When someone accepts a quest you just shared, the game says so in chat
 -- ("Bob has accepted your quest."). We note it in your saved compare with them,
 -- so the quest leaves your Share section without comparing again.
@@ -242,6 +282,7 @@ local function PrintHelp()
     print("  /wfm last - show your saved compares")
     print("  /wfm cancel - stop a compare in progress")
     print("  /wfm skills - list your skills as Wait For Me sees them")
+    print("  /wfm reset - put the window back to its first size and place")
 end
 
 ---------------------------------------------------------------------------
@@ -308,6 +349,9 @@ HandleSlash = function(msg)
         end
     elseif cmd == "skills" then
         ns.MyList.PrintSkills()
+    elseif cmd == "reset" then
+        ns.UI.ResetWindow()
+        ns.Print("Put the window back to its first size, in the middle of the screen.")
     elseif cmd == "export" then
         -- Developer only (not in /wfm help): rebuilds our quest data from Questie.
         ns.Export.Run(rest)

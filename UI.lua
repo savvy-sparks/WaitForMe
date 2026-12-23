@@ -23,6 +23,7 @@ local ICON = "Interface\\AddOns\\WaitForMe\\Media\\WaitForMe_icon"
 local WINDOW_WIDTH, WINDOW_HEIGHT = 540, 620
 local MIN_WIDTH, MIN_HEIGHT = 520, 420 -- narrower than this, the top row overlaps
 local MAX_WIDTH, MAX_HEIGHT = 1000, 1200
+local SCREEN_MARGIN = 40 -- the window stays at least this much smaller than the screen
 local MAX_PARTY_BUTTONS = 4      -- a party has at most 4 other players
 local REFRESH_INTERVAL = 0.1     -- seconds between countdown updates
 
@@ -347,6 +348,8 @@ end
 ---------------------------------------------------------------------------
 
 local MENU_WIDTH = 170
+local MENU_MAX_ROWS = 14       -- more items than this: two columns
+local MENU_WIDE_COLUMN = 230   -- each column's width then
 local menu -- built the first time it's needed
 
 -- Shows a small menu at the mouse. items is a list of
@@ -390,6 +393,11 @@ function UI.ShowMenu(title, items)
     menu.away = 0
 
     menu.title:SetText(title or "")
+    -- A long list (like the dungeons) goes in two wider columns, so it isn't
+    -- taller than the screen.
+    local columns = #items > MENU_MAX_ROWS and 2 or 1
+    local columnWidth = columns == 2 and MENU_WIDE_COLUMN or MENU_WIDTH
+    local rows = math.ceil(#items / columns)
     for i, item in ipairs(items) do
         local button = menu.buttons[i]
         if not button then
@@ -400,9 +408,12 @@ function UI.ShowMenu(title, items)
                 end
             end)
             button:SetHeight(20)
-            button:SetPoint("TOPLEFT", 6, -22 - (i - 1) * 22)
             menu.buttons[i] = button
         end
+        local column, row = math.floor((i - 1) / rows), (i - 1) % rows
+        button:ClearAllPoints()
+        button:SetPoint("TOPLEFT", 6 + column * columnWidth, -22 - row * 22)
+        button:SetWidth(columnWidth - 12)
         button:SetText(item.label)
         button.action = item.action
         button:Show()
@@ -410,7 +421,7 @@ function UI.ShowMenu(title, items)
     for i = #items + 1, #menu.buttons do
         menu.buttons[i]:Hide()
     end
-    menu:SetSize(MENU_WIDTH, 22 + #items * 22 + 6)
+    menu:SetSize(columns * columnWidth, 22 + rows * 22 + 6)
 
     -- Open with its top left corner at the mouse.
     local x, y = GetCursorPosition()
@@ -452,16 +463,45 @@ local function AddResizeGrip(f)
     end)
     grip:SetScript("OnMouseUp", function()
         f:StopMovingOrSizing()
+        -- Save the size you dragged to, then shrink it only if it's past your screen.
+        WaitForMeDB.window = { width = f:GetWidth(), height = f:GetHeight() }
+        UI.FitWindow()
         WaitForMeDB.window = { width = f:GetWidth(), height = f:GetHeight() }
         ns.Try(UI.ShowPage)
     end)
 end
 
+-- Sets the window to its saved size (or the default), but never bigger than
+-- your screen: a window taller than the screen hides its resize grip.
+function UI.FitWindow()
+    local f = UI.GetWindow()
+    if not f then
+        return
+    end
+    local saved = WaitForMeDB.window
+    local width = saved and saved.width or WINDOW_WIDTH
+    local height = saved and saved.height or WINDOW_HEIGHT
+    local screenWidth, screenHeight = UIParent:GetWidth(), UIParent:GetHeight()
+    width = math.max(MIN_WIDTH, math.min(width, MAX_WIDTH, screenWidth - SCREEN_MARGIN))
+    height = math.max(MIN_HEIGHT, math.min(height, MAX_HEIGHT, screenHeight - SCREEN_MARGIN))
+    f:SetSize(width, height)
+end
+
+-- Puts the window back to its first size, in the middle of the screen.
+function UI.ResetWindow()
+    WaitForMeDB.window = nil
+    local f = UI.GetWindow()
+    if f then
+        UI.FitWindow()
+        f:ClearAllPoints()
+        f:SetPoint("CENTER")
+        ns.Try(UI.ShowPage)
+    end
+end
+
 local function BuildWindow()
     local f = MakeWindowFrame()
-    local saved = WaitForMeDB.window
-    f:SetSize(math.max(MIN_WIDTH, saved and saved.width or WINDOW_WIDTH),
-        math.max(MIN_HEIGHT, saved and saved.height or WINDOW_HEIGHT))
+    f:SetSize(WINDOW_WIDTH, WINDOW_HEIGHT)
     f:SetPoint("CENTER")
     f:SetFrameStrata("DIALOG")
     f:SetClampedToScreen(true)
@@ -481,6 +521,7 @@ local function BuildWindow()
     f.myListPage = UI.BuildMyListPage(f)
 
     f:SetScript("OnShow", function()
+        UI.FitWindow() -- each time, in case your screen size or UI scale changed
         f.comparePage.count:SetFormattedText("You have completed %d quests.", #ns.GetCompletedQuestIDs())
         ns.Try(UI.ShowPage)
     end)

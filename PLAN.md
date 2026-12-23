@@ -8,7 +8,7 @@ Wait For Me (short name: wfm) is a WoW Forever addon for the player who has fall
 - **Author:** Savvy. The CurseForge account is `_Savvy_`.
 - **Data source:** Questie, read while the game is running. Questie is a required dependency **for now**. We plan to stop relying on Questie soon. All Questie lookups will go through one file, so switching data sources later only changes that file.
 - **Libraries:** For now we use the copies Questie loads (AceComm, plus LibDBIcon and LibDataBroker for the minimap button), fetched only through LibStub. When we drop Questie we'll bundle our own copies (through the packager's `.pkgmeta`). No code changes needed.
-- **Read-only, except when you click:** The addon reads quest data, sends hidden addon messages to a partner who accepted, and writes only its own saved data (`WaitForMeDB`). The one game action it takes is sharing a quest, and only when you click its Share button (the same thing as the quest log's Share button).
+- **Read-only, except when you click:** The addon reads quest data, sends hidden addon messages to a partner who accepted, and writes only its own saved data (`WaitForMeDB`). The only game actions it takes are sharing a quest (its Share button, the same as the quest log's) and abandoning one ("Abandon quest" in a quest's right-click menu, which shows the game's own "Abandon?" question first). Both happen only when you click.
 - **No commands needed:** Everything should be reachable from a minimap button and windows. Slash commands are only a backup.
 - **Visible waiting:** Show a countdown while waiting for the partner, and a progress bar while lists send.
 
