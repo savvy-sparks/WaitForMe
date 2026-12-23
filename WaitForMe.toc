@@ -29,3 +29,4 @@ ListPage.lua
 MyListPage.lua
 ToDoEditor.lua
 InfoPanel.lua
+Tour.lua

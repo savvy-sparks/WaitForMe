@@ -227,6 +227,12 @@ end
 ---------------------------------------------------------------------------
 
 local function InitDB()
+    -- Someone who used Wait For Me before the tour existed already knows their
+    -- way around: they get one chat line about the tour instead of the tour.
+    if WaitForMeDB and WaitForMeDB.tourSeen == nil then
+        WaitForMeDB.tourSeen = true
+        ns.tellAboutTour = true
+    end
     WaitForMeDB = WaitForMeDB or {}
     WaitForMeDB.characters = WaitForMeDB.characters or {}
     -- compares[yourCharacter][partner] = { time, mine, theirs, race, class }
@@ -275,6 +281,7 @@ end
 local function PrintHelp()
     ns.Print("commands (everything is also in the window):")
     print("  /wfm - open or close the window")
+    print("  /wfm tour - a quick tour of how to use Wait For Me")
     print("  /wfm count - show your completed quest count")
     print("  /wfm minimap - show or hide the minimap button")
     print("  /wfm with - compare with your target (must be in your group)")
@@ -302,6 +309,9 @@ frame:SetScript("OnEvent", function(self, event, message)
         ns.ready = true
         UpdateAndPrintCount()
         ns.UI.Setup()
+        if ns.tellAboutTour then
+            ns.Print("New: a quick tour of Wait For Me. Type /wfm tour to take it.")
+        end
         if not ns.Comm then
             ns.Print("AceComm didn't load, so comparing is turned off.")
         end
@@ -349,6 +359,8 @@ HandleSlash = function(msg)
         end
     elseif cmd == "skills" then
         ns.MyList.PrintSkills()
+    elseif cmd == "tour" then
+        ns.Tour.Start()
     elseif cmd == "reset" then
         ns.UI.ResetWindow()
         ns.Print("Put the window back to its first size, in the middle of the screen.")

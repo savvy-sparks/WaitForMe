@@ -160,6 +160,12 @@ local function BuildComparePage(f)
     end)
     page.cancelButton:SetPoint("TOP", 0, -244)
 
+    -- New here? The quick tour, any time.
+    page.tourButton = MakeButton(page, 110, "Take the tour", function()
+        ns.Tour.Start()
+    end)
+    page.tourButton:SetPoint("BOTTOM", 0, 16)
+
     return page
 end
 
@@ -524,6 +530,7 @@ local function BuildWindow()
         UI.FitWindow() -- each time, in case your screen size or UI scale changed
         f.comparePage.count:SetFormattedText("You have completed %d quests.", #ns.GetCompletedQuestIDs())
         ns.Try(UI.ShowPage)
+        ns.Tour.MaybeStart() -- the tour, the very first time
     end)
 
     -- Keeps the countdown moving while the Compare tab is open.
