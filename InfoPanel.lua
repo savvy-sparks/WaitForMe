@@ -496,7 +496,7 @@ local function Render(resetScroll)
     --   [icon] Big       In their quest log      (no compare: the game tells us this much)
     local members = UI.GroupMembers and UI.GroupMembers() or EMPTY
     if #members > 0 then
-        Section("Your group")
+        Section("Your Group")
         local gameCanTell = C_QuestLog and C_QuestLog.IsUnitOnQuest
         for _, member in ipairs(members) do
             local state, label
@@ -519,7 +519,7 @@ local function Render(resetScroll)
     -- The ones that need it directly first, then ones further along.
     local after = ns.Compare.NeededFor(shownId)
     if #after > 0 then
-        Section("Needed first for")
+        Section("Needed First For")
         Line(Grey("You need this one done before you can do:"), { indent = 8 })
         local shown, saidLater = 0, false
         for _, entry in ipairs(after) do
@@ -576,7 +576,7 @@ local function Render(resetScroll)
         local objectives = C_QuestLog and C_QuestLog.GetQuestObjectives
             and C_QuestLog.GetQuestObjectives(shownId)
         if objectives and #objectives > 0 then
-            Section("Your progress")
+            Section("Your Progress")
             for _, objective in ipairs(objectives) do
                 Line((objective.finished and CHECK or CROSS) .. " " .. (objective.text or ""), { indent = 8 })
             end
@@ -586,7 +586,7 @@ local function Render(resetScroll)
     -- Pick up.
     local starts = data.starts or EMPTY
     if starts.npc or starts.object or starts.item then
-        Section("Pick up")
+        Section("Pick Up")
         if starts.npc then
             local npc = QD.GetNPC(starts.npc[1])
             local name = Names(starts.npc, QD.GetNPC, 3)
@@ -621,7 +621,7 @@ local function Render(resetScroll)
     local objectives = data.objectives or EMPTY
     local hasObjectives = data.text or next(objectives) or data.explore or data.extra
     if hasObjectives then
-        Section("What to do")
+        Section("What to Do")
         for _, text in ipairs(data.text or EMPTY) do
             Line(text, { indent = 8 })
         end
@@ -696,7 +696,7 @@ local function Render(resetScroll)
     -- Turn in.
     local ends = data.ends or EMPTY
     if ends.npc or ends.object then
-        Section("Turn in")
+        Section("Turn In")
         local list, getter = ends.npc or ends.object, ends.npc and QD.GetNPC or QD.GetObject
         local first = getter(list[1])
         local name = Names(list, getter, 3)
@@ -714,7 +714,7 @@ local function Render(resetScroll)
     -- In your bags: only for quests where you collect items. Each item the quest
     -- asks for, with its bag icon and how many you're carrying right now.
     if objectives.item then
-        Section("In your bags")
+        Section("In Your Bags")
         for _, entry in ipairs(objectives.item) do
             local id = entry[1]
             local item = QD.GetItem(id)
@@ -865,7 +865,7 @@ local function Render(resetScroll)
     -- Quest chain.
     local chain = ChainOf(shownId)
     if #chain > 1 then
-        Section("Quest chain")
+        Section("Quest Chain")
         Line(Grey("Click a quest to see it."), { indent = 8 })
         for step, id in ipairs(chain) do
             local name = ns.Skin.DungeonMark(QD.Get(id)) .. (QD.GetName(id) or ("Quest " .. id))

@@ -264,12 +264,21 @@ function UI.BuildMyListPage(f)
     ns.Skin.AddClearButton(search)
     page.search = search
 
+    -- Quest log: every quest in your log, each with Info. Click again for My list.
+    page.logButton = UI.MakeButton(page, 90, "Quest log", function()
+        ns.Try(UI.ToggleQuestLog)
+    end)
+    page.logButton:SetHeight(20)
+    page.logButton:SetPoint("LEFT", search, "RIGHT", 6, 0)
+    page.logButton.tip = "See every quest in your quest log. Click again to go back to My list."
+    AddTip(page.logButton)
+
     -- Dungeons: pick one to see all its quests.
     page.dungeonButton = UI.MakeButton(page, 110, "Dungeons", function()
         ns.Try(UI.ShowDungeonMenu)
     end)
     page.dungeonButton:SetHeight(20)
-    page.dungeonButton:SetPoint("LEFT", search, "RIGHT", 6, 0)
+    page.dungeonButton:SetPoint("LEFT", page.logButton, "RIGHT", 4, 0)
     page.dungeonButton.tip = "Pick a dungeon to see all its quests."
     AddTip(page.dungeonButton)
     -- The x beside a picked dungeon: back to My list.
@@ -287,6 +296,15 @@ function UI.BuildMyListPage(f)
     page.scroll:SetPoint("TOPLEFT", 16, -176)
     page.scroll:SetPoint("BOTTOMRIGHT", -28, 40)
     page.content = page.scroll.content
+    -- A wider or narrower window: redraw, so the rows and their buttons fit.
+    local lastWidth
+    page.scroll:HookScript("OnSizeChanged", function(self)
+        local width = math.floor(self:GetWidth())
+        if page:IsVisible() and width ~= lastWidth then
+            lastWidth = width
+            ns.Try(UI.RenderMyList)
+        end
+    end)
     local bottomLine = ns.Skin.Divider(page, 0)
     bottomLine:ClearAllPoints()
     bottomLine:SetPoint("BOTTOMLEFT", 10, 34)
@@ -499,7 +517,7 @@ function UI.ShowStepInput(id)
     stepInput.id = id
     local itemName = item.todo and (item.todo.title or "your task")
         or ns.QuestData.GetName(item.id) or "this quest"
-    stepInput.title:SetText("Add a step to " .. itemName)
+    stepInput.title:SetText("Add a Step to " .. itemName)
     stepInput.box:SetText("")
     -- Open just below the mouse.
     local x, y = GetCursorPosition()
@@ -993,6 +1011,8 @@ local function ShowMessage(text, y)
     return y + page.message:GetStringHeight() + 12
 end
 
+local DrawResults, SearchMessages
+
 -- Draws a list of quests to add (search results, or a dungeon's quests): the
 -- ones in ids your race and class can do. Quests you haven't done come first,
 -- then by level. query is what you typed, for the messages (nil for a dungeon).
@@ -1015,11 +1035,39 @@ local function RenderSearch(ids, query, listWidth, sets)
         return a.quest.name < b.quest.name
     end)
 
-    local y = 0
+    local y, shown = DrawResults(found, listWidth)
+    return SearchMessages(found, shown, query, y)
+end
+
+-- Draws rows of quests: { quest, standing } each, with Info and Add. An
+-- entry with a title but no quest is one Wait For Me has no details for.
+-- Returns the height used and how many rows were drawn.
+-- startY, first: where to start, and the first row to use (the quest log
+-- draws a zone at a time); keep: don't hide the rows after these.
+DrawResults = function(found, listWidth, startY, first, keep)
+    local y = startY or 0
+    first = first or 1
     local shown = math.min(#found, MAX_RESULTS)
     for i = 1, shown do
         local quest, standing = found[i].quest, found[i].standing
-        local row = GetResultRow(i)
+        local row = GetResultRow(first + i - 1)
+        if not quest then
+            -- In your log, but not in Wait For Me's quest data.
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", 0, -y)
+            row:SetWidth(listWidth)
+            H.SetStatusIcon(row.myBadge.icon, standing.state)
+            row.myBadge.tip = nil
+            row.text:SetWidth(listWidth - 20 - 2 * (BUTTON_WIDTH + 2) - 4)
+            row.text:SetText(found[i].title .. (found[i].zone and H.Extra("  ·  " .. found[i].zone) or ""))
+            row.add:SetText("Add")
+            row.add:SetEnabled(false)
+            row.add.tip = nil
+            row.info:SetEnabled(false)
+            row:Show()
+            y = y + LINE_HEIGHT + 6
+        else
+        row.info:SetEnabled(true)
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", 0, -y)
         row:SetWidth(listWidth)
@@ -1028,7 +1076,7 @@ local function RenderSearch(ids, query, listWidth, sets)
                             text = H.StatusSentence(UnitName("player"), standing, quest.id, true) }
         row.text:SetWidth(listWidth - 20 - 2 * (BUTTON_WIDTH + 2) - 4)
         row.text:SetText(H.LevelTag(quest.level, quest.requiredLevel) .. " " .. ns.Skin.DungeonMark(quest) .. quest.name
-            .. H.Extra("  ·  " .. (quest.group or "")))
+            .. ((quest.group or "") ~= "" and H.Extra("  ·  " .. quest.group) or ""))
 
         if standing.state == "done" then
             row.add:SetText("Done")
@@ -1053,11 +1101,18 @@ local function RenderSearch(ids, query, listWidth, sets)
         end
         row:Show()
         y = y + LINE_HEIGHT + 6
+        end
     end
-    for i = shown + 1, #page.results do
-        page.results[i]:Hide()
+    if not keep then
+        for i = first + shown, #page.results do
+            page.results[i]:Hide()
+        end
     end
+    return y, shown
+end
 
+-- The messages under search results or a dungeon's quests.
+SearchMessages = function(found, shown, query, y)
     if not query then
         if #found == 0 then
             y = ShowMessage("None of this dungeon's quests are for your race and class.", y)
@@ -1075,6 +1130,155 @@ local function RenderSearch(ids, query, listWidth, sets)
     return y
 end
 
+-- A zone heading in the quest log view: "[-] The Barrens (3)". Click to
+-- close or open it.
+local function LogHeader(index, text, y, listWidth, onClick)
+    page.logHeaders = page.logHeaders or {}
+    local header = page.logHeaders[index]
+    if not header then
+        header = CreateFrame("Button", nil, page.content)
+        header.text = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        header.text:SetPoint("LEFT", 4, 0)
+        header.text:SetJustifyH("LEFT")
+        local glow = header:CreateTexture(nil, "HIGHLIGHT")
+        glow:SetTexture(FLAT)
+        glow:SetAllPoints()
+        glow:SetVertexColor(1, 1, 1, 0.06)
+        header.line = header:CreateTexture(nil, "ARTWORK")
+        header.line:SetTexture(FLAT)
+        header.line:SetHeight(1)
+        header.line:SetPoint("BOTTOMLEFT")
+        header.line:SetPoint("BOTTOMRIGHT")
+        header:SetScript("OnClick", function(self)
+            ns.Try(self.onClick)
+        end)
+        page.logHeaders[index] = header
+    end
+    header:ClearAllPoints()
+    header:SetPoint("TOPLEFT", 0, -y)
+    header:SetSize(listWidth, 22)
+    header.text:SetWidth(listWidth - 8)
+    header.text:SetText(text)
+    local r, g, b = ns.Skin.Accent()
+    header.line:SetVertexColor(r, g, b, 0.35)
+    header.onClick = onClick
+    header:Show()
+    return y + 26
+end
+
+-- Your quest log as rows, grouped by the zones the game's quest log uses.
+-- The zone you're in comes first, then the rest A to Z; inside each zone,
+-- easiest first. Each zone can be closed.
+local function RenderQuestLog(listWidth, sets)
+    local zones, byName = {}, {}
+    local total, ready = 0, 0
+    local zone = "Other"
+    for i = 1, MAX_QUEST_LOG_LINES or 75 do
+        local title, isHeader, questID, _
+        if C_QuestLog and C_QuestLog.GetInfo then
+            local info = C_QuestLog.GetInfo(i)
+            if not info then
+                break
+            end
+            title, isHeader, questID = info.title, info.isHeader, info.questID
+        elseif GetQuestLogTitle then
+            local header, id
+            title, _, _, header, _, _, _, id = GetQuestLogTitle(i)
+            if not title then
+                break
+            end
+            isHeader, questID = header, id
+        else
+            break
+        end
+        if isHeader then
+            zone = title or "Other"
+        elseif questID and questID > 0 then
+            local quest = ns.QuestData.Get(questID)
+            -- No zone on the row itself: the heading above it says it.
+            local entry = { quest = quest, title = title }
+            if quest then
+                entry.standing = ns.Compare.MyStanding(quest, sets)
+                entry.quest = setmetatable({ group = "" }, { __index = quest })
+            else
+                entry.standing = { state = sets.ready[questID] and "ready" or "log" }
+            end
+            if not byName[zone] then
+                byName[zone] = { name = zone, quests = {} }
+                table.insert(zones, byName[zone])
+            end
+            table.insert(byName[zone].quests, entry)
+            total = total + 1
+            if entry.standing.state == "ready" then
+                ready = ready + 1
+            end
+        end
+    end
+
+    local here = GetRealZoneText and GetRealZoneText() or ""
+    local function IsHere(name)
+        return name == here or (GetZoneText and name == GetZoneText())
+    end
+    table.sort(zones, function(a, b)
+        local aHere, bHere = IsHere(a.name), IsHere(b.name)
+        if aHere ~= bHere then
+            return aHere
+        end
+        return a.name < b.name
+    end)
+    local function Level(entry)
+        return entry.quest and entry.quest.level or 999
+    end
+    for _, group in ipairs(zones) do
+        table.sort(group.quests, function(a, b)
+            if Level(a) ~= Level(b) then
+                return Level(a) < Level(b)
+            end
+            return (a.title or "") < (b.title or "")
+        end)
+    end
+
+    page.logClosed = page.logClosed or {}
+    local y, nextRow = 0, 1
+    for index, group in ipairs(zones) do
+        local closed = page.logClosed[group.name]
+        local text = ("%s[%s]|r %s %s"):format(ns.Skin.AccentCode(), closed and "+" or "-", group.name,
+            H.Extra(("(%d)"):format(#group.quests)))
+        if IsHere(group.name) then
+            text = text .. H.Extra("  ·  you're here")
+        end
+        y = LogHeader(index, text, y, listWidth, function()
+            page.logClosed[group.name] = not page.logClosed[group.name] or nil
+            UI.RenderMyList()
+        end)
+        if not closed then
+            local shown
+            y, shown = DrawResults(group.quests, listWidth, y, nextRow, true)
+            nextRow = nextRow + shown
+            y = y + 4
+        end
+    end
+    for i = nextRow, #page.results do
+        page.results[i]:Hide()
+    end
+    for i = #zones + 1, #(page.logHeaders or {}) do
+        page.logHeaders[i]:Hide()
+    end
+    if total == 0 then
+        y = ShowMessage("Your quest log is empty.", y)
+    end
+    page.footer:SetText(("%d quests in your log, %d ready to turn in. Click Quest log or × to go back to My list.")
+        :format(total, ready))
+    return y
+end
+
+-- Hides the quest log's zone headings (when showing anything else).
+local function HideLogHeaders()
+    for _, header in ipairs(page.logHeaders or {}) do
+        header:Hide()
+    end
+end
+
 -- Remembers the picked dungeon (nil for none) and shows it on its button,
 -- with the x beside it while one is picked.
 local function SetDungeon(name)
@@ -1083,7 +1287,24 @@ local function SetDungeon(name)
     button:SetText(name or "Dungeons")
     button:SetWidth(math.max(110, button:GetFontString():GetStringWidth() + 20))
     button:SetStyle(name and "accent" or nil)
-    page.dungeonClear:SetShown(name ~= nil)
+    if name then
+        page.questLog = nil
+    end
+    page.logButton:SetStyle(page.questLog and "accent" or nil)
+    page.dungeonClear:SetShown(name ~= nil or page.questLog == true)
+end
+
+-- Shows your quest log in place of My list, or My list again.
+function UI.ToggleQuestLog()
+    local on = not page.questLog
+    SetDungeon(nil)
+    page.questLog = on or nil
+    SetDungeon(nil) -- updates the buttons
+    if on and (page.search:GetText() or "") ~= "" then
+        page.search:SetText("") -- redraws by itself
+    else
+        UI.RenderMyList(true)
+    end
 end
 
 -- Shows a dungeon's quests in place of My list, or My list again with nil.
@@ -1099,9 +1320,10 @@ end
 -- Back to My list. quiet: only forget the dungeon, don't redraw (the page
 -- is closing).
 function UI.ClearDungeon(quiet)
-    if not (page and page.dungeon) then
+    if not (page and (page.dungeon or page.questLog)) then
         return
     end
+    page.questLog = nil
     if quiet then
         SetDungeon(nil)
     else
@@ -1210,8 +1432,23 @@ function UI.RenderMyList(resetScroll)
     -- Typing in the search box shows search results instead of the list;
     -- picking a dungeon shows its quests. Typing a search leaves the dungeon.
     local query = strtrim(page.search:GetText() or "")
-    if query ~= "" and page.dungeon then
+    if query ~= "" and (page.dungeon or page.questLog) then
+        page.questLog = nil
         SetDungeon(nil)
+    end
+    if not page.questLog then
+        HideLogHeaders()
+    end
+    if page.questLog then
+        for _, row in ipairs(page.rows) do
+            row:Hide()
+        end
+        local y = RenderQuestLog(listWidth, sets)
+        page.content:SetHeight(math.max(1, y))
+        if resetScroll then
+            page.scroll:ScrollToTop()
+        end
+        return
     end
     if page.dungeon then
         for _, row in ipairs(page.rows) do

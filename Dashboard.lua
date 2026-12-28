@@ -38,7 +38,8 @@ local EXTRA_COLOR = "|cffb0b0b0"
 local page   -- the Dashboard page (UI.lua's comparePage)
 -- What's shown: category ("zones", "dungeons" or nil for home), zone (a
 -- zone's quests, or nil), and which closable sections are open.
-local view = { category = nil, zone = nil, open = {} }
+local view = { category = nil, zone = nil, open = {}, spell = nil }
+local PANE_MIN = 210 -- the spell details panel on the trainer page
 
 local function Grey(text)
     return EXTRA_COLOR .. text .. "|r"
@@ -196,11 +197,13 @@ local function MakeDonut(parent, size)
     donut.ring:SetAllPoints()
     donut.ring:SetTexture(CIRCLE)
 
-    -- The sweep covers the part not done yet.
+    -- The ring underneath is the "not done" grey; the sweep on top draws the
+    -- done part in the accent color. (Done on top, so no sliver of it can
+    -- peek out from behind the grey.)
     donut.sweep = CreateFrame("Cooldown", nil, donut)
     donut.sweep:SetAllPoints()
     donut.sweep:SetSwipeTexture(CIRCLE)
-    donut.sweep:SetSwipeColor(unpack(TRACK_COLOR))
+    donut.sweep:SetReverse(true) -- draw the elapsed part, clockwise from the top
     donut.sweep:SetDrawEdge(false)
     donut.sweep:SetDrawBling(false)
     if donut.sweep.SetHideCountdownNumbers then
@@ -225,13 +228,21 @@ local function MakeDonut(parent, size)
 
     function donut:SetFraction(fraction)
         fraction = math.max(0, math.min(1, fraction or 0))
-        self.ring:SetVertexColor(ns.Skin.Accent())
         self.text:SetText(math.floor(fraction * 100) .. "%")
-        if fraction >= 1 then
+        if fraction >= 1 or fraction <= 0 then
+            -- All or nothing: just the ring, in one color.
+            if fraction >= 1 then
+                self.ring:SetVertexColor(ns.Skin.Accent())
+            else
+                self.ring:SetVertexColor(unpack(TRACK_COLOR))
+            end
             self.sweep:Clear()
             self.sweep:Hide()
             return
         end
+        self.ring:SetVertexColor(unpack(TRACK_COLOR))
+        local r, g, b = ns.Skin.Accent()
+        self.sweep:SetSwipeColor(r, g, b, 1)
         self.sweep:Show()
         local length = 1000 -- seconds; stopped below, so it never actually runs
         self.sweep:SetCooldown(GetTime() - fraction * length, length)
@@ -313,32 +324,37 @@ local function FillCard(card, zone, big, clickable, width)
     local donut = big and card.bigDonut or card.donut
     card.donut:SetShown(not big)
     card.bigDonut:SetShown(big)
-    donut:ClearAllPoints()
-    donut:SetPoint("LEFT", 12, 0)
     donut:SetFraction(zone.total > 0 and zone.done / zone.total or 0)
+    local donutSize = big and BIG_DONUT or DONUT
 
+    -- The name goes across the top of the card, wrapping as needed.
     card.name:SetFontObject(big and "GameFontNormalLarge" or "GameFontHighlight")
+    -- Wide cards have room, so their numbers and details are a size larger.
+    card.count:SetFontObject(big and "GameFontHighlight" or "GameFontHighlightSmall")
+    card.levels:SetFontObject(big and "GameFontDisable" or "GameFontDisableSmall")
+    card.extra:SetFontObject(big and "GameFontDisable" or "GameFontDisableSmall")
     if big then
         ns.Skin.Color(card.name, "accent")
     else
         ns.Skin.Color(card.name, "text")
     end
     card.name:ClearAllPoints()
-    -- Text is given a width (not pinned to the card's right edge) so it wraps,
-    -- and starts near the card's top; the card grows to fit it (see below).
-    local donutSize = big and BIG_DONUT or DONUT
-    local textWidth = width - donutSize - 12 - 12 - 8
-    card.name:SetPoint("TOPLEFT", donutSize + 24, -CARD_PAD)
-    card.name:SetWidth(textWidth)
-    card.name:SetMaxLines(2)
+    card.name:SetPoint("TOPLEFT", 12, -CARD_PAD)
+    card.name:SetWidth(width - 24)
+    card.name:SetJustifyH(big and "LEFT" or "CENTER") -- wide cards read left to right
+    card.name:SetMaxLines(0)
+    card.name:SetText((zone.kind == "dungeon" and ns.Skin.DungeonIcon() or "") .. zone.name)
+    local nameHeight = math.ceil(card.name:GetStringHeight())
+
+    -- Below it: the donut on the left, the numbers to its right, the two
+    -- centered on each other.
+    local below = CARD_PAD + nameHeight + 10
+    local textWidth = width - donutSize - 12 - 10 - 12
     card.count:SetWidth(textWidth)
     card.levels:SetWidth(textWidth)
     card.levels:SetWordWrap(true)
-    card.name:SetText((zone.kind == "dungeon" and ns.Skin.DungeonIcon() or "") .. zone.name)
-
-    card.count:ClearAllPoints()
-    card.count:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -3)
-    card.count:SetText(zone.countText or ("%d of %d done"):format(zone.done, zone.total))
+    -- Small cards: "29/43 Done", so it fits on one line; wide cards spell it out.
+    card.count:SetText(zone.countText or ((big and "%d/%d Completed" or "%d/%d Done"):format(zone.done, zone.total)))
     card.levels:ClearAllPoints()
     card.levels:SetPoint("TOPLEFT", card.count, "BOTTOMLEFT", 0, -2)
     card.levels:SetText(zone.subtitle or (LevelText(zone) .. (zone.kind == "dungeon" and "  ·  dungeon" or "")))
@@ -351,11 +367,15 @@ local function FillCard(card, zone, big, clickable, width)
         card.extra:SetText(zone.breakdown or "")
     end
 
-    -- Tall enough for the text (and the donut), so nothing spills out.
-    local textHeight = card.name:GetStringHeight() + 3 + card.count:GetStringHeight() + 2
-        + card.levels:GetStringHeight() + (big and (2 + card.extra:GetStringHeight()) or 0)
-    local height = math.max(big and HERE_HEIGHT or CARD_HEIGHT, donutSize + 2 * CARD_PAD,
-        math.ceil(textHeight) + 2 * CARD_PAD)
+    -- Measured from the text, so a bigger font just makes the card taller.
+    local textHeight = math.ceil(card.count:GetStringHeight() + 2 + card.levels:GetStringHeight()
+        + (big and (2 + card.extra:GetStringHeight()) or 0))
+    local middle = math.max(donutSize, textHeight)
+    donut:ClearAllPoints()
+    donut:SetPoint("TOPLEFT", 12, -(below + math.floor((middle - donutSize) / 2)))
+    card.count:ClearAllPoints()
+    card.count:SetPoint("TOPLEFT", donutSize + 22, -(below + math.floor((middle - textHeight) / 2)))
+    local height = below + middle + CARD_PAD
     card:SetHeight(height)
     card:Show()
     return height
@@ -410,6 +430,9 @@ local function GetRow()
     rowCount = rowCount + 1
     local row = rows[rowCount]
     if row then
+        if row.hit then
+            row.hit:Hide()
+        end
         return row
     end
     row = CreateFrame("Frame", nil, page.zoneContent)
@@ -537,20 +560,153 @@ local function SpellRow(spell, y, width)
     row:SetPoint("TOPLEFT", 0, -y)
     row:SetWidth(width)
     row.text:SetWidth(width - 8)
-    row.text:SetText(H().LevelTag(spell.level) .. " " .. ns.Trainer.SpellName(spell)
+    local icon = spell.icon and ("|T%s:16:16:0:0|t "):format(tostring(spell.icon)) or ""
+    row.text:SetText(H().LevelTag(spell.level) .. " " .. icon .. ns.Trainer.SpellName(spell)
         .. Grey("   " .. ns.Trainer.Money(spell.cost)))
     row.add:Hide()
     row.info:Hide()
     local height = math.max(20, math.ceil(row.text:GetStringHeight()) + 6)
     row:SetHeight(height)
+
+    -- The whole row can be hovered (tooltip) and clicked (details on the right).
+    if not row.hit then
+        row.hit = CreateFrame("Button", nil, row)
+        row.hit:SetAllPoints()
+        row.hit.selected = row.hit:CreateTexture(nil, "BACKGROUND")
+        row.hit.selected:SetTexture(FLAT)
+        row.hit.selected:SetAllPoints()
+        local glow = row.hit:CreateTexture(nil, "HIGHLIGHT")
+        glow:SetTexture(FLAT)
+        glow:SetAllPoints()
+        glow:SetVertexColor(1, 1, 1, 0.06)
+        row.hit:SetScript("OnEnter", function(self)
+            UI.SpellTooltip(self, self.spell)
+        end)
+        row.hit:SetScript("OnLeave", function()
+            GameTooltip:Hide()
+        end)
+        row.hit:SetScript("OnClick", function(self)
+            view.spell = ns.Trainer.Key(self.spell)
+            UI.RenderDashboard()
+        end)
+    end
+    row.hit.spell = spell
+    local r, g, b = ns.Skin.Accent()
+    row.hit.selected:SetVertexColor(r, g, b, view.spell == ns.Trainer.Key(spell) and 0.18 or 0)
+    row.hit:Show()
     row:Show()
     return y + height
+end
+
+-- What a spell needs, as a sentence: learned, ready, or the level to come back at.
+local function SpellStatus(spell)
+    local level = UnitLevel("player")
+    if spell.known then
+        return "|cff40c040Learned|r"
+    elseif (spell.level or 0) <= level then
+        return ns.Skin.AccentCode() .. "Ready to learn now|r"
+    end
+    local wait = spell.level - level
+    return ("Learn at level %d %s"):format(spell.level,
+        Grey(("(%d level%s to go)"):format(wait, wait == 1 and "" or "s")))
+end
+
+-- Hovering a spell: the game's own tooltip for it when we know the spell,
+-- plus when you can learn it and what it costs.
+function UI.SpellTooltip(owner, spell)
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    if spell.spellID and GameTooltip.SetSpellByID then
+        GameTooltip:SetSpellByID(spell.spellID)
+    else
+        GameTooltip:SetText(ns.Trainer.SpellName(spell), 1, 1, 1)
+        local description = ns.Trainer.Description(spell)
+        if description then
+            GameTooltip:AddLine(description, 1, 0.82, 0, true)
+        end
+    end
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine(SpellStatus(spell), 1, 1, 1)
+    GameTooltip:AddLine("Costs " .. ns.Trainer.Money(spell.cost), 1, 1, 1)
+    GameTooltip:AddLine("Click to see details on the right.", 0.7, 0.7, 0.7)
+    GameTooltip:Show()
+end
+
+-- Finds the selected spell in this character's saved list.
+local function SelectedSpell(summary)
+    if not view.spell then
+        return nil
+    end
+    for _, spell in ipairs(summary.ready) do
+        if ns.Trainer.Key(spell) == view.spell then
+            return spell
+        end
+    end
+    for _, group in ipairs(summary.later) do
+        for _, spell in ipairs(group.spells) do
+            if ns.Trainer.Key(spell) == view.spell then
+                return spell
+            end
+        end
+    end
+    return nil
+end
+
+-- Fills the details panel on the right of the trainer page.
+local function ShowSpellDetails(spell)
+    local pane = page.spellPane
+    local width = pane:GetWidth() - 28
+    pane.name:ClearAllPoints()
+    pane.name:SetPoint("TOPLEFT", spell and spell.icon and 62 or 14, -16)
+    if not spell then
+        pane.icon:Hide()
+        pane.name:SetWidth(width)
+        pane.name:SetText(Grey("Click a spell to see what it does."))
+        pane.sub:SetText("")
+        pane.status:SetText("")
+        pane.cost:SetText("")
+        pane.divider:Hide()
+        pane.description:SetText(Grey("Hovering a spell shows its tooltip too."))
+        pane.description:SetWidth(width)
+        return
+    end
+    pane.icon:SetShown(spell.icon ~= nil)
+    if spell.icon then
+        pane.icon:SetTexture(spell.icon)
+    end
+    pane.name:SetWidth(width - (spell.icon and 48 or 0))
+    pane.name:SetText(ns.Trainer.SpellName(spell))
+    local sub = {}
+    if spell.school and spell.school ~= "" then
+        table.insert(sub, spell.school)
+    end
+    table.insert(sub, spell.level and spell.level > 0 and ("Level %d"):format(spell.level) or "Level unknown")
+    pane.sub:SetText(Grey(table.concat(sub, "  ·  ")))
+    pane.status:SetText(SpellStatus(spell))
+    pane.cost:SetText("Costs " .. ns.Trainer.Money(spell.cost))
+    pane.divider:Show()
+    pane.description:SetWidth(width)
+    local description = ns.Trainer.Description(spell)
+    if description then
+        pane.description:SetText(description)
+    else
+        pane.description:SetText(Grey("No description yet. Open your class trainer again to fill it in."))
+        -- The game may still be loading the spell's text. Try again when it's ready.
+        if spell.spellID and Spell and Spell.CreateFromSpellID then
+            local key = ns.Trainer.Key(spell)
+            Spell:CreateFromSpellID(spell.spellID):ContinueOnSpellLoad(function()
+                if view.spell == key and page.spellPane:IsVisible() then
+                    ShowSpellDetails(spell)
+                end
+            end)
+        end
+    end
 end
 
 -- The trainer card: a donut of the spells up to your level you've learned.
 local function TrainerCard()
     local summary = ns.Trainer.Summary()
-    local card = { name = "Class trainer", category = "trainer", kind = "category",
+    local className = UnitClass("player")
+    local card = { name = (className or "Class") .. " Trainer", category = "trainer", kind = "category",
                    done = summary.learned, total = math.max(1, summary.total), log = 0 }
     if not ns.Trainer.HasVisited() then
         card.done, card.total = 0, 1
@@ -578,7 +734,12 @@ local function RenderTrainer(width)
             .. "After that, this shows what you can learn now and what's coming at each level."), y)
     end
     local summary = ns.Trainer.Summary()
-    y = Heading(("Ready to learn now (%d)  ·  %s"):format(#summary.ready, ns.Trainer.Money(summary.readyCost)), y)
+    -- Start with the first spell picked, so the details panel isn't empty.
+    if not SelectedSpell(summary) then
+        local first = summary.ready[1] or (summary.later[1] and summary.later[1].spells[1])
+        view.spell = first and ns.Trainer.Key(first) or nil
+    end
+    y = Heading(("Ready to Learn Now (%d)  ·  %s"):format(#summary.ready, ns.Trainer.Money(summary.readyCost)), y)
     if #summary.ready == 0 then
         y = Heading(Grey("    Nothing right now."), y)
     end
@@ -590,7 +751,7 @@ local function RenderTrainer(width)
         if view.open[key] == nil then
             view.open[key] = i <= 3 -- the next three levels start open
         end
-        local title = ("Level %d  ·  %d new  ·  %s"):format(group.level, #group.spells, ns.Trainer.Money(group.cost))
+        local title = ("Level %d  ·  %d New  ·  %s"):format(group.level, #group.spells, ns.Trainer.Money(group.cost))
         y = Heading(title, y + 4, key)
         if view.open[key] then
             for _, spell in ipairs(group.spells) do
@@ -599,6 +760,7 @@ local function RenderTrainer(width)
         end
     end
     y = Heading(Grey("Updated each time you open your class trainer."), y + 6)
+    ShowSpellDetails(SelectedSpell(summary))
     return y
 end
 
@@ -645,11 +807,11 @@ local function RenderFlights(zones, width)
     if not ns.QuestData.CanSetArrow() then
         y = Heading(Grey("Install TomTom to use Go."), y)
     end
-    y = Heading(("%d of %d found"):format(found, total), y)
+    y = Heading(("%d/%d Found"):format(found, total), y)
 
     local byContinent, names = {}, {}
     for _, master in ipairs(ns.Flights.List()) do
-        local continent = master.continent or "Other places"
+        local continent = master.continent or "Other Places"
         if not byContinent[continent] then
             byContinent[continent] = {}
             table.insert(names, continent)
@@ -680,7 +842,7 @@ local function RenderFlights(zones, width)
         if view.open[key] == nil then
             view.open[key] = true
         end
-        y = Heading(("%s (%d of %d found)"):format(continent, foundHere, #list), y + 4, key)
+        y = Heading(("%s (%d/%d Found)"):format(continent, foundHere, #list), y + 4, key)
         if view.open[key] then
             if foundHere == 0 then
                 y = FlightHintRow(continent, list, y, width)
@@ -721,35 +883,28 @@ local function Breakdown(zone, sets)
             end
         end
     end
-    return ("%d in your log  ·  %d to pick up  ·  %d not yet"):format(zone.log, canDo, notYet)
+    return ("%d in your log  ·  %d to pick up  ·  %d can't be picked up yet"):format(zone.log, canDo, notYet)
 end
 
 -- Lays cards out in rows that fill the width. Returns the new y.
 local function CardGrid(list, y, width)
     local columns = math.max(1, math.floor((width + GAP) / (CARD_MIN_WIDTH + GAP)))
     local cardWidth = (width - (columns - 1) * GAP) / columns
-    -- Each row is as tall as its tallest card, and every card in it matches.
-    local rowCards, rowHeight = {}, 0
-    local function EndRow()
-        for _, card in ipairs(rowCards) do
-            card:SetHeight(rowHeight)
-        end
-        y = y + rowHeight + GAP
-        rowCards, rowHeight = {}, 0
-    end
-    for i, zone in ipairs(list) do
-        local col = (i - 1) % columns
+    -- Every card in the grid is as tall as the tallest one, so they line up.
+    local cards, tallest = {}, 0
+    for _, zone in ipairs(list) do
         local card = GetCard()
-        rowHeight = math.max(rowHeight, FillCard(card, zone, false, true, cardWidth))
-        card:ClearAllPoints()
-        card:SetPoint("TOPLEFT", col * (cardWidth + GAP), -y)
-        table.insert(rowCards, card)
-        if col == columns - 1 then
-            EndRow()
-        end
+        tallest = math.max(tallest, FillCard(card, zone, false, true, cardWidth))
+        table.insert(cards, card)
     end
-    if #rowCards > 0 then
-        EndRow()
+    for i, card in ipairs(cards) do
+        local col, row = (i - 1) % columns, math.floor((i - 1) / columns)
+        card:SetHeight(tallest)
+        card:ClearAllPoints()
+        card:SetPoint("TOPLEFT", col * (cardWidth + GAP), -(y + row * (tallest + GAP)))
+    end
+    if #cards > 0 then
+        y = y + math.ceil(#cards / columns) * (tallest + GAP)
     end
     return y
 end
@@ -761,7 +916,7 @@ local function HereZone(zones)
 end
 
 local function HereCard(here, sets, y, width)
-    y = Heading("You're here", y)
+    y = Heading("You're Here", y)
     here.breakdown = Breakdown(here, sets)
     local card = GetCard()
     local height = FillCard(card, here, true, true, width)
@@ -793,7 +948,7 @@ local function RenderHome(zones, sets, width)
     end
 
     -- Your class trainer: what's ready and what's next.
-    y = Heading("Your class trainer", y)
+    y = Heading("Your Class Trainer", y)
     local trainerCard = GetCard()
     local trainerHeight = FillCard(trainerCard, TrainerCard(), true, true, width)
     trainerCard:ClearAllPoints()
@@ -820,7 +975,7 @@ local function RenderHome(zones, sets, width)
         going[i] = nil
     end
     if #going > 0 then
-        y = Heading("Keep going", y)
+        y = Heading("Keep Going", y)
         y = CardGrid(going, y, width) + 4
     end
 
@@ -830,9 +985,9 @@ local function RenderHome(zones, sets, width)
     local found, total = ns.Flights.Count()
     if total > 0 then
         local side = UnitFactionGroup("player") == "Horde" and "Horde" or "Alliance"
-        table.insert(browse, { name = "Flight paths", category = "flights", kind = "category",
+        table.insert(browse, { name = "Flight Paths", category = "flights", kind = "category",
                                done = found, total = total, log = 0,
-                               countText = ("%d of %d found"):format(found, total),
+                               countText = ("%d/%d Found"):format(found, total),
                                subtitle = side .. " and neutral",
                                tip = ("%d of %d flight paths found."):format(found, total) })
     end
@@ -871,7 +1026,7 @@ local function RenderCategory(zones, width)
     local byContinent, names = {}, {}
     for _, zone in pairs(zones) do
         if zone.kind == "zone" then
-            local continent = zone.continent or "Other places"
+            local continent = zone.continent or "Other Places"
             if not byContinent[continent] then
                 byContinent[continent] = { cards = {}, small = {} }
                 table.insert(names, continent)
@@ -886,8 +1041,8 @@ local function RenderCategory(zones, width)
         if (a == mine) ~= (b == mine) then
             return a == mine
         end
-        if (a == "Other places") ~= (b == "Other places") then
-            return b == "Other places"
+        if (a == "Other Places") ~= (b == "Other Places") then
+            return b == "Other Places"
         end
         return a < b
     end)
@@ -939,9 +1094,9 @@ local function RenderOneZone(zone, sets, width)
         table.insert(groups[key] or groups.blocked, { quest = quest, standing = standing })
     end
     local sections = {
-        { key = "log", title = "In your quest log" },
-        { key = "available", title = "Can pick up now" },
-        { key = "blocked", title = "Can't pick up yet", closable = true },
+        { key = "log", title = "In Your Quest Log" },
+        { key = "available", title = "Can Pick Up Now" },
+        { key = "blocked", title = "Can't Pick Up Yet", closable = true },
         { key = "done", title = "Completed", closable = true },
     }
     for _, section in ipairs(sections) do
@@ -968,6 +1123,12 @@ function UI.RenderDashboard(resetScroll)
         return
     end
     cardCount, headerCount, rowCount = 0, 0, 0
+    -- The trainer page has a details panel on the right; the list gets narrower.
+    local showPane = view.category == "trainer" and not view.zone and ns.Trainer.HasVisited()
+    local paneWidth = math.max(PANE_MIN, math.floor(page:GetWidth() * 0.4))
+    page.spellPane:SetWidth(paneWidth)
+    page.spellPane:SetShown(showPane)
+    page.zoneScroll:SetPoint("BOTTOMRIGHT", showPane and -(16 + paneWidth + 24) or -26, 12)
     local sets = ns.Compare.MyQuestSets()
     local zones = CountZones(sets)
     local width = math.floor(page.zoneScroll:GetWidth())
@@ -1042,6 +1203,7 @@ function UI.BuildDashboard(dashboard)
         else
             view.category = nil
         end
+        view.spell = nil
         UI.RenderDashboard(true)
     end)
     page.back:SetHeight(20)
@@ -1054,9 +1216,40 @@ function UI.BuildDashboard(dashboard)
     page.sort:SetHeight(20)
     page.sort:Hide()
 
+    -- Spell details, on the right of the trainer page.
+    local pane = CreateFrame("Frame", nil, page)
+    pane:SetPoint("TOPLEFT", page.zoneScroll, "TOPRIGHT", 24, 0)
+    pane:SetPoint("BOTTOMRIGHT", -16, 12)
+    ns.Skin.Fill(pane, CARD_COLOR)
+    ns.Skin.Border(pane)
+    pane.icon = pane:CreateTexture(nil, "ARTWORK")
+    pane.icon:SetSize(40, 40)
+    pane.icon:SetPoint("TOPLEFT", 14, -14)
+    pane.name = pane:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    pane.name:SetPoint("TOPLEFT", 14, -14)
+    pane.name:SetJustifyH("LEFT")
+    pane.name:SetWordWrap(true)
+    pane.sub = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    pane.sub:SetPoint("TOPLEFT", pane.name, "BOTTOMLEFT", 0, -4)
+    pane.sub:SetJustifyH("LEFT")
+    pane.status = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    pane.status:SetPoint("TOPLEFT", 14, -66)
+    pane.status:SetJustifyH("LEFT")
+    pane.cost = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    pane.cost:SetPoint("TOPLEFT", pane.status, "BOTTOMLEFT", 0, -6)
+    pane.cost:SetJustifyH("LEFT")
+    pane.divider = ns.Skin.Divider(pane, 112, 14, 14)
+    pane.description = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    pane.description:SetPoint("TOPLEFT", 14, -124)
+    pane.description:SetJustifyH("LEFT")
+    pane.description:SetWordWrap(true)
+    pane.description:SetSpacing(2)
+    pane:Hide()
+    page.spellPane = pane
+
     -- Closing the window or switching tabs goes back to the home page.
     page:HookScript("OnHide", function()
-        view.zone, view.category = nil, nil
+        view.zone, view.category, view.spell = nil, nil, nil
     end)
     -- A wider or narrower window fits a different number of cards per row.
     page.zoneScroll:HookScript("OnSizeChanged", function()

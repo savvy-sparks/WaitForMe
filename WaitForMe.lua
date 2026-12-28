@@ -378,6 +378,7 @@ local function PrintHelp()
     print("  /wfm skills - list your skills as Wait For Me sees them")
     print("  /wfm reset - put the window back to its first size and place")
     print("  /wfm flights - list the flight paths from the last flight map, and what they matched")
+    print("  /wfm trainer - what Wait For Me saw at the last trainer you opened")
 end
 
 ---------------------------------------------------------------------------
@@ -451,6 +452,8 @@ HandleSlash = function(msg)
         ns.Tour.Start()
     elseif cmd == "flights" then
         ns.Flights.PrintLast()
+    elseif cmd == "trainer" then
+        ns.Trainer.PrintLast()
     elseif cmd == "reset" then
         ns.UI.ResetWindow()
         ns.Print("Put the window back to its first size, in the middle of the screen.")

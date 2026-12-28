@@ -702,7 +702,7 @@ function UI.ShowToDoEditor(id)
     panel.delete:SetText("Delete")
 
     if todo then
-        panel.title:SetText("Edit your own task")
+        panel.title:SetText("Edit Your Own Task")
         panel.titleBox:SetText(todo.title or "")
         for _, step in ipairs(todo.steps or {}) do
             table.insert(draft.steps, { text = step.text, done = step.done })
@@ -722,7 +722,7 @@ function UI.ShowToDoEditor(id)
             end
         end
     else
-        panel.title:SetText("Add your own")
+        panel.title:SetText("Add Your Own")
         panel.levelBox:SetText(tostring(math.min(60, (UnitLevel("player") or 1) + 1)))
         panel.countBox:SetText("1")
     end

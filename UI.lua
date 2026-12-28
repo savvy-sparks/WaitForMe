@@ -131,7 +131,7 @@ local function BuildComparePage(f)
 
     page.groupLabel = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     page.groupLabel:SetPoint("TOPLEFT", 20, -GROUP_TOP)
-    page.groupLabel:SetText("Your group")
+    page.groupLabel:SetText("Your Group")
     ns.Skin.Color(page.groupLabel, "accent")
 
     -- New here? The quick tour, any time.

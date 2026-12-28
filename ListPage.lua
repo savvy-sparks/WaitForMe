@@ -285,7 +285,7 @@ function BuildLegend(anchor)
 
     local title = legend:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("TOPLEFT", 12, -12)
-    title:SetText("What the icons mean")
+    title:SetText("What the Icons Mean")
     ns.Skin.Color(title, "accent")
     local widest = 12 + title:GetStringWidth() -- the longest line, to size the box
     for i, state in ipairs(STATUS_ORDER) do
@@ -304,7 +304,7 @@ function BuildLegend(anchor)
     local levelsTop = -36 - #STATUS_ORDER * 22 - 10
     local levelsTitle = legend:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     levelsTitle:SetPoint("TOPLEFT", 12, levelsTop)
-    levelsTitle:SetText("Level colors")
+    levelsTitle:SetText("Level Colors")
     ns.Skin.Color(levelsTitle, "accent")
     local LEVEL_LINES = {
         "|cffff3333[24]|r" .. EXTRA_COLOR .. "  you can't take it yet (level too low)|r",
