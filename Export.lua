@@ -537,6 +537,41 @@ local function DoExport(pause)
     end
     ns.Print("Export: read %d objects.", steps)
 
+    -- Flight masters: name, which side they serve ("A", "H" or both) and where
+    -- they stand. For the Dashboard's flight paths.
+    local flights = {}
+    local FLIGHT = QuestieDB.npcFlags and QuestieDB.npcFlags.FLIGHT_MASTER
+    if FLIGHT and QuestieDB.NPCPointers then
+        steps = 0
+        for id in pairs(QuestieDB.NPCPointers) do
+            local flags = QuestieDB.QueryNPCSingle(id, "npcFlags")
+            if type(flags) == "number" and bit.band(flags, FLIGHT) ~= 0 then
+                local where = Where(QuestieDB.QueryNPCSingle(id, "spawns"), zonesUsed)
+                local faction = QuestieDB.QueryNPCSingle(id, "friendlyToFaction")
+                if where and type(faction) == "string" and faction ~= "" then
+                    local title = QuestieDB.QueryNPCSingle(id, "subName")
+                    flights[id] = {
+                        name = QuestieDB.QueryNPCSingle(id, "name"),
+                        title = (title and title ~= "") and title or nil,
+                        faction = faction,
+                        where = where,
+                    }
+                end
+            end
+            steps = steps + 1
+            if steps % ENTITIES_PER_STEP == 0 then
+                pause()
+            end
+        end
+    end
+    ns.Print("Export: found %d flight masters.", (function()
+        local n = 0
+        for _ in pairs(flights) do
+            n = n + 1
+        end
+        return n
+    end)())
+
     -- Zone names and their world-map numbers (TomTom arrows need the map number).
     local zones = {}
     for area in pairs(zonesUsed) do
@@ -562,7 +597,7 @@ local function DoExport(pause)
         "-- See README.md (Credits) and LICENSE.md.",
         "",
         "local addonName, ns = ...",
-        "local D = { quests = {}, npcs = {}, objects = {}, items = {}, zones = {}, factions = {} }",
+        "local D = { quests = {}, npcs = {}, objects = {}, items = {}, zones = {}, factions = {}, flights = {} }",
         "ns.Data = D",
         ("D.meta = %s"):format(Serialize({
             questie = Metadata("Questie", "Version"),
@@ -600,6 +635,7 @@ local function DoExport(pause)
     WriteTable("items", items)
     WriteTable("zones", zones)
     WriteTable("factions", factions)
+    WriteTable("flights", flights)
 
     WaitForMeExport = {
         note = "Developer export. Run tools\\build-data.ps1, then /wfm export clear.",

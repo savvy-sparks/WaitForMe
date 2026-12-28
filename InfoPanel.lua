@@ -3,6 +3,9 @@
 --
 -- It shows, top to bottom:
 --   the quest's name, level and zone, and where you and your friend stand
+--   Your group        - where each person in your group stands on it right now
+--                       (even without Wait For Me: the game says if it's in their log)
+--   Needed first for  - later quests that need this one done first
 --   Your progress     - live from your quest log, if the quest is in it
 --   Pick up           - who gives it and where (with Go)
 --   What to do        - each objective and where (with Go)
@@ -21,6 +24,8 @@ local QD = ns.QuestData
 
 local PANEL_WIDTH = 330
 local GO_WIDTH = 40
+local SHARE_WIDTH = 54
+local MAX_NEEDED_SHOWN = 8 -- "Needed first for" lines before "and N more"
 local EMPTY = {}
 
 local panel          -- the frame, built the first time it opens
@@ -303,6 +308,26 @@ local function GetRow(i)
             ns.Try(self.onClick)
         end
     end)
+    -- Lines you can click (other quests) light up on hover, with a tip.
+    row.highlight = row:CreateTexture(nil, "BACKGROUND")
+    row.highlight:SetTexture("Interface\\Buttons\\WHITE8x8")
+    row.highlight:SetPoint("TOPLEFT", -4, 0)
+    row.highlight:SetPoint("BOTTOMRIGHT", 4, 0)
+    row.highlight:Hide()
+    row:SetScript("OnEnter", function(self)
+        if self.onClick then
+            local r, g, b = ns.Skin.Accent()
+            self.highlight:SetVertexColor(r, g, b, 0.18)
+            self.highlight:Show()
+            GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
+            GameTooltip:SetText("Click to see this quest", 1, 1, 1)
+            GameTooltip:Show()
+        end
+    end)
+    row:SetScript("OnLeave", function(self)
+        self.highlight:Hide()
+        GameTooltip:Hide()
+    end)
     rows[i] = row
     return row
 end
@@ -326,6 +351,27 @@ local function Build()
 
     local close = ns.Skin.CloseButton(panel)
     close:SetPoint("TOPRIGHT", -6, -6)
+
+    -- Share: only for quests in your log (see UpdateShare).
+    panel.share = ns.Skin.Button(panel, SHARE_WIDTH, "Share", function()
+        local quest = QD.Get(shownId)
+        ns.ShareQuest(shownId, quest and quest.data and quest.data.name)
+    end, "accent")
+    panel.share:SetHeight(20)
+    -- Greyed-out buttons ignore the mouse unless told otherwise; we want the reason on hover.
+    if panel.share.SetMotionScriptsWhileDisabled then
+        panel.share:SetMotionScriptsWhileDisabled(true)
+    end
+    panel.share:SetPoint("RIGHT", close, "LEFT", -6, 0)
+    panel.share:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText(self.tip or "Share this quest with your group.", 1, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    panel.share:HookScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+    panel.share:Hide()
     ns.Skin.Divider(panel, 36)
 
     panel.scroll = ns.Skin.ScrollFrame(panel)
@@ -346,10 +392,34 @@ end
 
 local renderedAt = 0
 
+-- The Share button shows only when the quest is in your log. It's greyed out,
+-- with the reason on hover, when you're not in a group or the game won't let
+-- this quest be shared.
+local function UpdateShare(hasQuest)
+    local share = panel.share
+    local inLog = hasQuest and ns.IsInQuestLog(shownId)
+    share:SetShown(inLog and true or false)
+    panel.title:SetPoint("RIGHT", inLog and -(SHARE_WIDTH + 40) or -34, 0)
+    if not inLog then
+        return
+    end
+    if not IsInGroup() then
+        share:Disable()
+        share.tip = "Join a group to share this quest."
+    elseif not ns.IsQuestShareable(shownId) then
+        share:Disable()
+        share.tip = "The game doesn't let this quest be shared."
+    else
+        share:Enable()
+        share.tip = "Share this quest with your group."
+    end
+end
+
 local function Render(resetScroll)
     renderedAt = GetTime()
     local quest = QD.Get(shownId)
     local data = quest and quest.data
+    UpdateShare(data ~= nil)
     if not data then
         panel.title:SetText("Unknown quest")
         for _, row in ipairs(rows) do
@@ -378,10 +448,12 @@ local function Render(resetScroll)
         row.text:SetFontObject(opts.font or "GameFontHighlight")
         ns.Skin.Color(row.text, opts.color or "text")
         row.text:SetWidth(width - indent - (hasGo and (GO_WIDTH + 6) or 0))
-        row.text:SetText(text)
+        -- Clickable quest names get a ">" at the end, so it's clear they open.
+        row.text:SetText(opts.onClick and (text .. Grey("  >")) or text)
         row.go:SetShown(hasGo and true or false)
         row.go.places, row.go.title = opts.places, opts.title
         row.onClick = opts.onClick
+        row.highlight:Hide()
         local height = math.max(hasGo and 20 or 16, math.ceil(row.text:GetStringHeight()) + 4)
         row:SetHeight(height)
         row:Show()
@@ -411,9 +483,64 @@ local function Render(resetScroll)
         header = "Level unknown"
     end
     Line(header)
-    Line(Grey("Zone: " .. (data.group or "unknown") .. (data.repeatable and " · repeatable" or "")))
+    Line(Grey("Zone: ") .. ns.Skin.DungeonMark(quest) .. Grey((data.group or "unknown")
+        .. (quest.kind == "dungeon" and " (dungeon)" or "") .. (data.repeatable and " · repeatable" or "")))
     if shownStatus then
         Line(shownStatus, { gap = 6 })
+    end
+
+    local H = UI.ListHelpers
+
+    -- Your group: where each person stands on this quest right now.
+    --   [icon] Divinley  Ready to turn in        (compared: we know everything)
+    --   [icon] Big       In their quest log      (no compare: the game tells us this much)
+    local members = UI.GroupMembers and UI.GroupMembers() or EMPTY
+    if #members > 0 then
+        Section("Your group")
+        local gameCanTell = C_QuestLog and C_QuestLog.IsUnitOnQuest
+        for _, member in ipairs(members) do
+            local state, label
+            if member.sets then
+                state = ns.Compare.PartnerStanding(quest, member.sets).state
+                label = H.STATUS[state].label
+            elseif UI.UnitHasQuest(member.unit, shownId) then
+                state, label = "log", "In their quest log"
+            elseif gameCanTell then
+                state, label = "unknown", "Not in their quest log" .. Grey(" (compare to see if they've done it)")
+            else
+                state, label = "unknown", Grey("Compare with them to see")
+            end
+            Line(H.StatusMarkup(state) .. " " .. H.ClassColoredName(member.name, member.classFile) .. "   " .. label,
+                { indent = 8 })
+        end
+    end
+
+    -- Needed first for: later quests you can't do until this one is done.
+    -- The ones that need it directly first, then ones further along.
+    local after = ns.Compare.NeededFor(shownId)
+    if #after > 0 then
+        Section("Needed first for")
+        Line(Grey("You need this one done before you can do:"), { indent = 8 })
+        local shown, saidLater = 0, false
+        for _, entry in ipairs(after) do
+            if shown >= MAX_NEEDED_SHOWN then
+                break
+            end
+            if not entry.direct and not saidLater then
+                saidLater = true
+                Line(Grey("Further along:"), { indent = 8, gap = 4 })
+            end
+            local later = entry.quest
+            local where = later.kind == "dungeon" and (later.group .. " (dungeon)") or later.group
+            Line(H.LevelTag(later.level, later.requiredLevel) .. " " .. ns.Skin.DungeonMark(later) .. later.name .. Grey("  ·  " .. where),
+                { indent = 16, onClick = function()
+                    UI.ShowQuestInfo(later.id)
+                end })
+            shown = shown + 1
+        end
+        if #after > shown then
+            Line(Grey(("and %d more further along"):format(#after - shown)), { indent = 16 })
+        end
     end
 
     -- Only quests really in your log have progress, rewards and story text.
@@ -642,7 +769,7 @@ local function Render(resetScroll)
         before[#before + 1] = { id = id, any = #(data.preSingle) > 1 }
     end
     for _, pre in ipairs(before) do
-        local name = QD.GetName(pre.id) or ("Quest " .. pre.id)
+        local name = ns.Skin.DungeonMark(QD.Get(pre.id)) .. (QD.GetName(pre.id) or ("Quest " .. pre.id))
         Line((IsDone(pre.id) and CHECK or CROSS) .. " " .. name .. (pre.any and Grey(" (any one)") or ""),
             { indent = 8, onClick = function()
                 UI.ShowQuestInfo(pre.id)
@@ -739,8 +866,9 @@ local function Render(resetScroll)
     local chain = ChainOf(shownId)
     if #chain > 1 then
         Section("Quest chain")
+        Line(Grey("Click a quest to see it."), { indent = 8 })
         for step, id in ipairs(chain) do
-            local name = QD.GetName(id) or ("Quest " .. id)
+            local name = ns.Skin.DungeonMark(QD.Get(id)) .. (QD.GetName(id) or ("Quest " .. id))
             local mark = IsDone(id) and CHECK or "    "
             local text = ("%s %d. %s"):format(mark, step, name)
             if id == shownId then
@@ -794,6 +922,7 @@ events:RegisterEvent("BAG_UPDATE_DELAYED")
 events:RegisterEvent("QUEST_LOG_UPDATE")
 events:RegisterEvent("QUEST_TURNED_IN")
 events:RegisterEvent("PLAYER_LEVEL_UP")
+events:RegisterEvent("GROUP_ROSTER_UPDATE") -- Share button and "Your group"
 local pending = false
 events:SetScript("OnEvent", function(_, event)
     if pending or not (panel and panel:IsShown()) then

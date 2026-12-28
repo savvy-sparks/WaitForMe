@@ -95,6 +95,22 @@ function Skin.Panel(frame, color)
     Skin.Border(frame)
 end
 
+-- The game's dungeon icon (the one on the map at dungeon entrances), as text
+-- to put before a name. Empty if this game version doesn't have it.
+local dungeonIcon
+function Skin.DungeonIcon()
+    if dungeonIcon == nil then
+        local hasIt = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("Dungeon")
+        dungeonIcon = hasIt and "|A:Dungeon:14:14|a " or ""
+    end
+    return dungeonIcon
+end
+
+-- The icon if this quest (from QuestData.Get) is a dungeon quest, else "".
+function Skin.DungeonMark(quest)
+    return (quest and quest.kind == "dungeon") and Skin.DungeonIcon() or ""
+end
+
 -- Colors a font string with one of Skin.colors ("text", "muted") or the accent.
 function Skin.Color(fontString, which)
     if which == "accent" then

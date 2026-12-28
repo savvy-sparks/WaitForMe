@@ -11,10 +11,12 @@ A World of Warcraft addon for WoW Forever. You and a friend compare quest logs a
 ## How it works
 1. Group up with your friend. You both need Wait For Me installed.
 2. Click the waving hand on your minimap, or type `/wfm`.
-3. Click your friend's name. They get a popup asking to compare.
+3. On the Dashboard, click Compare beside your friend's name. They get a popup asking to compare.
 4. Once they accept, a tab with their name opens, showing everything between you.
 
 ## Features
+- **Dashboard:** your group at the top, then where you are and the zones you're partway through, each with a ring showing how much you've done. Browse every zone (grouped by continent), every dungeon, or the flight paths you've found and the ones you haven't (with Go).
+- **Class trainer:** after one visit, Wait For Me knows your trainer's spells. The Dashboard shows what you can learn now and what's coming at each level, with costs, and chat tells you on level-up whether there's anything new. No more wasted trips. Click a zone to see what's in your log, what you can pick up, what you can't yet, and what you've finished, sorted by level. Works on your own too.
 - **Share section:** quests in your log your friend can take, each with a Share button, plus the ones that can't be shared yet and why.
 - **Quest list by zone:** every quest one of you has that the other hasn't finished, with where you both stand (not started, in your log, ready to turn in, or completed). Your current zone comes first.
 - **Quest chains kept together:** steps are numbered, with notes like "needs steps 1–3 first" or "leads to …".

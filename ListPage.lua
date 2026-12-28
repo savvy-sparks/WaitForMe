@@ -503,7 +503,7 @@ end
 -- Inside an open chain the name is left out, since the chain line shows it.
 local function QuestText(entry, insideChain)
     local quest = entry.quest
-    local text = LevelTag(quest.level, quest.requiredLevel) .. " "
+    local text = LevelTag(quest.level, quest.requiredLevel) .. " " .. ns.Skin.DungeonMark(quest)
     if insideChain then
         if entry.step == "any order" then
             text = text .. "Step (any order)"
@@ -1106,7 +1106,7 @@ function UI.RenderList(resetScroll)
         y = y + 4 -- a little space above each heading
         local label = group.name
         if group.kind == "dungeon" then
-            label = label .. " (dungeon)"
+            label = ns.Skin.DungeonIcon() .. label .. " (dungeon)"
         end
         if group.isHere then
             label = label .. " " .. ns.Skin.AccentCode() .. "(you're here)|r"

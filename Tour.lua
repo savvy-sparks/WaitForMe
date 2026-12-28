@@ -10,7 +10,7 @@
 -- It starts by itself the first time someone opens the window (once per
 -- account). People who used Wait For Me before the tour existed get one chat
 -- line about it instead (see WaitForMe.lua). "/wfm tour" or the "Take the
--- tour" button on the Compare tab shows it again any time.
+-- tour" button on the Dashboard shows it again any time.
 
 local _, ns = ...
 local UI = ns.UI
@@ -52,24 +52,35 @@ local STEPS = {
     {
         title = "Compare with a friend",
         open = function()
-            return nil -- the Compare tab
+            return nil -- the Dashboard
         end,
         target = function()
             local page = Window().comparePage
-            for _, button in ipairs(page.partyButtons) do
-                if button:IsShown() then
-                    return button
+            for _, row in ipairs(page.memberRows) do
+                if row:IsShown() then
+                    return row.compare
                 end
             end
-            return page.note:IsShown() and page.note or page.compareLabel
+            return page.note:IsShown() and page.note or page.groupLabel
         end,
-        text = "Start here. Group up with a friend, then click their name to compare quests. "
+        text = "Start here. Group up with a friend, then click Compare beside their name. "
             .. "They need Wait For Me too, and they'll get a popup to accept.",
+    },
+    {
+        title = "Your progress",
+        open = function()
+            return nil -- the Dashboard
+        end,
+        target = function()
+            return Window().comparePage.zoneScroll
+        end,
+        text = "Where you are and the zones you're partway through, with a ring showing how much you've done. "
+            .. "Open Zones or Dungeons to see them all. Click any card to see its quests.",
     },
     {
         title = "Their tab",
         open = function()
-            return FirstPartner() -- their tab, or stay on Compare if there isn't one
+            return FirstPartner() -- their tab, or stay on the Dashboard if there isn't one
         end,
         target = function()
             local partner = FirstPartner()

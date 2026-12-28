@@ -22,11 +22,14 @@ QuestData.lua
 Export.lua
 Compare.lua
 MyList.lua
+Flights.lua
+Trainer.lua
 Comm.lua
 Skin.lua
 UI.lua
 ListPage.lua
 MyListPage.lua
+Dashboard.lua
 ToDoEditor.lua
 InfoPanel.lua
 Tour.lua

@@ -97,6 +97,49 @@ function QuestData.Dungeons()
     return dungeons
 end
 
+-- The quests that need this one done first: the ones that list it as a
+-- prerequisite (or follow it in a chain), then the ones that need those, and
+-- so on. Returns { { id, depth }, ... } where depth 1 means "needs this one
+-- directly". The reverse lookup is made the first time it's asked for.
+local unlocks
+local MAX_NEEDED_FOR = 60 -- stop following very long chains
+function QuestData.NeededFor(id)
+    if not unlocks then
+        unlocks = {}
+        local function Link(pre, questId)
+            unlocks[pre] = unlocks[pre] or {}
+            unlocks[pre][questId] = true
+        end
+        for questId, quest in pairs(ns.Data and ns.Data.quests or EMPTY) do
+            for _, pre in ipairs(quest.preGroup or EMPTY) do
+                Link(pre, questId)
+            end
+            for _, pre in ipairs(quest.preSingle or EMPTY) do
+                Link(pre, questId)
+            end
+            if quest.next then
+                Link(questId, quest.next)
+            end
+        end
+    end
+    local found, seen = {}, { [id] = true }
+    local queue = { { id = id, depth = 0 } }
+    local head = 1
+    while queue[head] and #found < MAX_NEEDED_FOR do
+        local current = queue[head]
+        head = head + 1
+        for nextId in pairs(unlocks[current.id] or EMPTY) do
+            if not seen[nextId] then
+                seen[nextId] = true
+                local entry = { id = nextId, depth = current.depth + 1 }
+                table.insert(found, entry)
+                table.insert(queue, entry)
+            end
+        end
+    end
+    return found
+end
+
 ---------------------------------------------------------------------------
 -- NPCs, objects, items, zones and factions
 ---------------------------------------------------------------------------

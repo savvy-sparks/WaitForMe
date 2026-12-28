@@ -776,6 +776,10 @@ local function MemberStatus(member, quest, mine)
         .. "need Wait For Me) and it stays up to date while you're grouped."):format(member.name)
 end
 
+-- The Info window shows your group too.
+UI.GroupMembers = GroupMembers
+UI.UnitHasQuest = UnitHasQuest
+
 -- Adds the steps of a to-do or quest to lines, each with a box you click to
 -- tick, then "+ Add a step" to add one without opening a form.
 --   [x] Farm Thick Leather
@@ -1023,7 +1027,7 @@ local function RenderSearch(ids, query, listWidth, sets)
         row.myBadge.tip = { state = standing.state,
                             text = H.StatusSentence(UnitName("player"), standing, quest.id, true) }
         row.text:SetWidth(listWidth - 20 - 2 * (BUTTON_WIDTH + 2) - 4)
-        row.text:SetText(H.LevelTag(quest.level, quest.requiredLevel) .. " " .. quest.name
+        row.text:SetText(H.LevelTag(quest.level, quest.requiredLevel) .. " " .. ns.Skin.DungeonMark(quest) .. quest.name
             .. H.Extra("  ·  " .. (quest.group or "")))
 
         if standing.state == "done" then
@@ -1145,7 +1149,7 @@ function UI.ShowDungeonMenu()
             range = dungeon.low == dungeon.high and ("  (%d)"):format(dungeon.low)
                 or ("  (%d-%d)"):format(dungeon.low, dungeon.high)
         end
-        table.insert(items, { label = dungeon.name .. range, action = function()
+        table.insert(items, { label = ns.Skin.DungeonIcon() .. dungeon.name .. range, action = function()
             ShowDungeon(dungeon.name)
         end })
     end
@@ -1341,8 +1345,8 @@ function UI.RenderMyList(resetScroll)
                 row.text:SetText(("%s%d. [%s] %s|r"):format(DONE_COLOR, position,
                     (quest and quest.level and quest.level > 0) and quest.level or "?", name))
             else
-                row.text:SetText(("%d. %s %s"):format(position,
-                    H.LevelTag(quest and quest.level, quest and quest.requiredLevel), name))
+                row.text:SetText(("%d. %s %s%s"):format(position,
+                    H.LevelTag(quest and quest.level, quest and quest.requiredLevel), ns.Skin.DungeonMark(quest), name))
             end
 
             -- Your group, as they stand right now (quests only); then the notes.

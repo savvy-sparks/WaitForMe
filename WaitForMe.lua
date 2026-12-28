@@ -137,8 +137,15 @@ function ns.ShareQuest(questID, name)
         ns.Print("%s isn't in your quest log anymore.", name or "That quest")
         return
     end
-    if SelectQuestLogEntry then
+    -- Newer game versions pick the quest by ID; older ones by log line.
+    if C_QuestLog and C_QuestLog.SetSelectedQuest then
+        C_QuestLog.SetSelectedQuest(questID)
+    elseif SelectQuestLogEntry then
         SelectQuestLogEntry(index)
+    end
+    if not QuestLogPushQuest then
+        ns.Print("Couldn't share %s from here. Use the Share button in your quest log.", name or "that quest")
+        return
     end
     QuestLogPushQuest(index)
     ns.lastShared = { id = questID, time = GetTime() }
@@ -150,32 +157,112 @@ function ns.IsInQuestLog(questID)
     return FindLogIndex(questID) ~= nil
 end
 
--- Abandons a quest in your log, like the quest log's Abandon button: the game
--- asks "Abandon <quest>?" first, and nothing happens unless you click Accept.
+-- Tells the game which quest is about to be abandoned (it asks for that
+-- first). Returns the quest's title, or nil if this game version can't.
+local function PrepareAbandon(questID, index)
+    if C_QuestLog and C_QuestLog.SetAbandonQuest then
+        -- Newer game versions.
+        C_QuestLog.SetSelectedQuest(questID)
+        C_QuestLog.SetAbandonQuest()
+        return C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(questID) or ""
+    elseif SetAbandonQuest then
+        -- Older game versions.
+        SelectQuestLogEntry(index)
+        SetAbandonQuest()
+        return GetAbandonQuestName and GetAbandonQuestName() or ""
+    end
+end
+
+-- Abandons the quest PrepareAbandon picked. Returns true if it worked.
+local function AbandonNow()
+    local Abandon = (C_QuestLog and C_QuestLog.AbandonQuest) or AbandonQuest
+    return Abandon ~= nil and pcall(Abandon)
+end
+
+-- "Abandon X? It's needed first for Y." For quests that later quests need.
+-- data is { id, name }.
+StaticPopupDialogs["WAITFORME_ABANDON_NEEDED"] = {
+    text = "%s",
+    button1 = "Abandon",
+    button2 = CANCEL,
+    button3 = "See more",
+    whileDead = true,
+    hideOnEscape = true,
+    showAlert = true,
+    preferredIndex = 3,
+    OnAccept = function(self, data)
+        -- Pick it again: something else may have changed the selection meanwhile.
+        local index = FindLogIndex(data.id)
+        if index and PrepareAbandon(data.id, index) and AbandonNow() then
+            ns.Print("Abandoned %s.", data.name)
+        else
+            ns.Print("Couldn't abandon %s from here. Use your quest log's Abandon button.", data.name)
+        end
+    end,
+    -- See more: the Info window, with everything this quest is needed first for.
+    OnAlt = function(self, data)
+        if not (ns.UI.GetWindow() and ns.UI.GetWindow():IsShown()) then
+            ns.UI.Toggle()
+        end
+        ns.UI.ShowQuestInfo(data.id)
+    end,
+}
+
+-- The warning text for a quest later quests need:
+-- "The Escape is needed first for Gnomeregan's Fate (level 30, Gnomeregan), and 2 more."
+local function NeededForText(name, needed, items)
+    local names = {}
+    for i = 1, math.min(2, #needed) do
+        local quest = needed[i].quest
+        local details = {}
+        if quest.level and quest.level > 0 then
+            table.insert(details, "level " .. quest.level)
+        end
+        if quest.kind == "dungeon" then
+            table.insert(details, quest.group)
+        end
+        local suffix = #details > 0 and (" (" .. table.concat(details, ", ") .. ")") or ""
+        table.insert(names, quest.name .. suffix)
+    end
+    local text = ("%s is needed first for %s"):format(name, table.concat(names, " and "))
+    if #needed > 2 then
+        text = text .. (", and %d more"):format(#needed - 2)
+    end
+    text = text .. ".\n\nAbandon it anyway?"
+    if items then
+        text = text .. ("\n\nThis also takes away: %s"):format(items)
+    end
+    return text
+end
+
+-- Abandons a quest in your log, like the quest log's Abandon button. You're
+-- always asked first: by the game's own question, or, when later quests need
+-- this one, by ours, which says which ones and has "See more".
 function ns.AbandonQuest(questID, name)
     local index = FindLogIndex(questID)
     if not index then
         ns.Print("%s isn't in your quest log anymore.", name or "That quest")
         return
     end
-    local title
-    if C_QuestLog and C_QuestLog.SetAbandonQuest then
-        -- Newer game versions.
-        C_QuestLog.SetSelectedQuest(questID)
-        C_QuestLog.SetAbandonQuest()
-        title = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(questID)
-    elseif SetAbandonQuest then
-        -- Older game versions.
-        SelectQuestLogEntry(index)
-        SetAbandonQuest()
-        title = GetAbandonQuestName and GetAbandonQuestName()
-    else
+    local title = PrepareAbandon(questID, index)
+    if not title then
         ns.Print("This version of the game won't let addons abandon quests. Use your quest log's Abandon button.")
         return
     end
-    title = title or name
-    -- Quests that gave you items ask about the items too, like the quest log does.
+    if title == "" then
+        title = name
+    end
     local items = GetAbandonQuestItems and GetAbandonQuestItems()
+
+    -- Needed first for later quests: our question instead of the game's.
+    local needed = ns.Compare.NeededFor(questID)
+    if #needed > 0 then
+        StaticPopup_Show("WAITFORME_ABANDON_NEEDED", NeededForText(title, needed, items), nil,
+            { id = questID, name = title })
+        return
+    end
+
+    -- Quests that gave you items ask about the items too, like the quest log does.
     if items and StaticPopupDialogs["ABANDON_QUEST_WITH_ITEMS"] then
         StaticPopup_Hide("ABANDON_QUEST")
         StaticPopup_Show("ABANDON_QUEST_WITH_ITEMS", title, items)
@@ -290,6 +377,7 @@ local function PrintHelp()
     print("  /wfm cancel - stop a compare in progress")
     print("  /wfm skills - list your skills as Wait For Me sees them")
     print("  /wfm reset - put the window back to its first size and place")
+    print("  /wfm flights - list the flight paths from the last flight map, and what they matched")
 end
 
 ---------------------------------------------------------------------------
@@ -361,6 +449,8 @@ HandleSlash = function(msg)
         ns.MyList.PrintSkills()
     elseif cmd == "tour" then
         ns.Tour.Start()
+    elseif cmd == "flights" then
+        ns.Flights.PrintLast()
     elseif cmd == "reset" then
         ns.UI.ResetWindow()
         ns.Print("Put the window back to its first size, in the middle of the screen.")

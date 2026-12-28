@@ -364,6 +364,35 @@ function Compare.CanIDo(quest)
     return Allows(quest.races, race) and Allows(quest.classes, class)
 end
 
+-- The quests this one is needed first for, that your race and class can do
+-- and you haven't done yet: { { quest, direct }, ... }. direct is true when a
+-- quest needs this one itself (not something further along). The direct ones
+-- come first, then dungeon quests, then the highest level.
+function Compare.NeededFor(id)
+    local done = ToSet(ns.GetCompletedQuestIDs())
+    local list = {}
+    for _, entry in ipairs(ns.QuestData.NeededFor(id)) do
+        local quest = ns.QuestData.Get(entry.id)
+        if quest and not done[entry.id] and Compare.CanIDo(quest) then
+            table.insert(list, { quest = quest, direct = entry.depth == 1 })
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.direct ~= b.direct then
+            return a.direct
+        end
+        local aDungeon, bDungeon = a.quest.kind == "dungeon", b.quest.kind == "dungeon"
+        if aDungeon ~= bDungeon then
+            return aDungeon
+        end
+        if (a.quest.level or 0) ~= (b.quest.level or 0) then
+            return (a.quest.level or 0) > (b.quest.level or 0)
+        end
+        return a.quest.name < b.quest.name
+    end)
+    return list
+end
+
 -- Where you stand on a quest (see Standing), from Compare.MyQuestSets().
 function Compare.MyStanding(quest, sets)
     local _, _, race = UnitRace("player")

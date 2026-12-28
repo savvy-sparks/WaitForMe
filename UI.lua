@@ -1,7 +1,7 @@
--- Wait For Me: the minimap button, the main window, its tabs and the Compare tab.
+-- Wait For Me: the minimap button, the main window, its tabs and the Dashboard tab.
 --
 -- The window has a row of tabs across the top:
---   "Compare"       - pick a group member to compare with, and watch it happen
+--   "Dashboard"     - your group (compare with them) and your zones (see Dashboard.lua)
 --   "My list"       - the quests you've chosen to catch up on (see MyListPage.lua)
 --   one per partner - your catch-up list from that person (see ListPage.lua)
 --
@@ -28,7 +28,7 @@ local MAX_PARTY_BUTTONS = 4      -- a party has at most 4 other players
 local REFRESH_INTERVAL = 0.1     -- seconds between countdown updates
 
 local window       -- built the first time it's opened
--- The open tab: a partner's name, UI.MYLIST, or nil for the Compare tab.
+-- The open tab: a partner's name, UI.MYLIST, or nil for the Dashboard.
 -- (Player names can't contain "*", so this never clashes with a partner.)
 UI.MYLIST = "*mylist*"
 UI.selected = nil
@@ -93,59 +93,79 @@ local function MakeWindowFrame()
 end
 
 ---------------------------------------------------------------------------
--- The Compare tab
+-- The Dashboard tab: your group (compare with them) at the top, then your
+-- zones (see Dashboard.lua). The page is still called comparePage inside.
 ---------------------------------------------------------------------------
+
+local GROUP_TOP = 64    -- the "Your group" heading
+local MEMBER_ROW = 26   -- each party member's line
+local ROW_BUTTON = 72   -- Compare / Open tab
+
+-- One line per party member: name, level and whether you've compared,
+-- with Compare (or Compare again) and Open tab.
+local function MakeMemberRow(page, i)
+    local row = CreateFrame("Frame", nil, page)
+    row:SetHeight(MEMBER_ROW - 2)
+    row:SetPoint("TOPLEFT", 20, -(GROUP_TOP + 22) - (i - 1) * MEMBER_ROW)
+    row:SetPoint("RIGHT", -20, 0)
+    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.name:SetPoint("LEFT", 0, 0)
+    row.info = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    row.info:SetPoint("LEFT", row.name, "RIGHT", 10, 0)
+    row.compare = MakeButton(row, ROW_BUTTON, "Compare", function(self)
+        ns.Comm.StartCompare(self:GetParent().partner)
+        UI.Refresh()
+    end, "accent")
+    row.compare:SetPoint("RIGHT", 0, 0)
+    row.open = MakeButton(row, ROW_BUTTON, "Open tab", function(self)
+        UI.ShowPartner(self:GetParent().partner)
+    end)
+    row.open:SetPoint("RIGHT", row.compare, "LEFT", -4, 0)
+    row:Hide()
+    return row
+end
 
 local function BuildComparePage(f)
     local page = CreateFrame("Frame", nil, f)
     page:SetAllPoints()
 
-    -- "You have completed 123 quests."
-    page.count = page:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    page.count:SetPoint("TOP", 0, -66)
+    page.groupLabel = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    page.groupLabel:SetPoint("TOPLEFT", 20, -GROUP_TOP)
+    page.groupLabel:SetText("Your group")
+    ns.Skin.Color(page.groupLabel, "accent")
 
-    page.compareLabel = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    page.compareLabel:SetPoint("TOPLEFT", 20, -92)
-    page.compareLabel:SetText("Compare with:")
-    ns.Skin.Color(page.compareLabel, "muted")
+    -- New here? The quick tour, any time.
+    page.tourButton = MakeButton(page, 100, "Take the tour", function()
+        ns.Tour.Start()
+    end)
+    page.tourButton:SetHeight(20)
+    page.tourButton:SetPoint("TOPRIGHT", -20, -(GROUP_TOP - 4))
 
-    -- One button per party member, in a 2 x 2 grid.
-    page.partyButtons = {}
+    page.memberRows = {}
     for i = 1, MAX_PARTY_BUTTONS do
-        local button = MakeButton(page, 190, "", function(self)
-            ns.Comm.StartCompare(self.partner)
-            UI.Refresh()
-        end)
-        local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
-        button:SetPoint("TOPLEFT", 20 + col * 200, -112 - row * 26)
-        page.partyButtons[i] = button
+        page.memberRows[i] = MakeMemberRow(page, i)
     end
 
-    -- Shown instead of the party buttons when you're in a raid.
+    -- Shown instead of the party lines when you're in a raid.
     page.targetButton = MakeButton(page, 200, "Compare with my target", function()
         ns.Comm.StartCompare("")
         UI.Refresh()
     end)
-    page.targetButton:SetPoint("TOP", 0, -112)
+    page.targetButton:SetPoint("TOPLEFT", 20, -(GROUP_TOP + 22))
 
     -- Shown when there's nobody to compare with.
-    -- (Text and the bar are pinned to both sides, so they stretch with the window.)
     page.note = page:CreateFontString(nil, "OVERLAY", "GameFontDisable")
-    page.note:SetPoint("TOPLEFT", 20, -116)
-    page.note:SetPoint("TOPRIGHT", -20, -116)
+    page.note:SetPoint("TOPLEFT", 20, -(GROUP_TOP + 26))
+    page.note:SetPoint("TOPRIGHT", -20, -(GROUP_TOP + 26))
     page.note:SetJustifyH("LEFT")
 
     -- What's happening right now, or how the last compare ended.
     page.status = page:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    page.status:SetPoint("TOPLEFT", 20, -180)
-    page.status:SetPoint("TOPRIGHT", -20, -180)
     page.status:SetJustifyH("LEFT")
 
     -- The bar shows a countdown while waiting, and how much is sent while sending.
     page.bar = CreateFrame("StatusBar", nil, page)
-    page.bar:SetHeight(18)
-    page.bar:SetPoint("TOPLEFT", 20, -216)
-    page.bar:SetPoint("TOPRIGHT", -20, -216)
+    page.bar:SetHeight(16)
     page.bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8") -- flat, in the accent color
     page.bar:SetStatusBarColor(ns.Skin.Accent())
     page.bar:SetMinMaxValues(0, 1)
@@ -154,25 +174,54 @@ local function BuildComparePage(f)
     page.bar.text = page.bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     page.bar.text:SetPoint("CENTER")
 
-    page.cancelButton = MakeButton(page, 100, CANCEL, function()
+    page.cancelButton = MakeButton(page, 80, CANCEL, function()
         ns.Comm.Cancel()
         UI.Refresh()
     end)
-    page.cancelButton:SetPoint("TOP", 0, -244)
 
-    -- New here? The quick tour, any time.
-    page.tourButton = MakeButton(page, 110, "Take the tour", function()
-        ns.Tour.Start()
-    end)
-    page.tourButton:SetPoint("BOTTOM", 0, 16)
+    -- A line between your group and your zones; moves with the group's size.
+    page.divider = page:CreateTexture(nil, "ARTWORK")
+    page.divider:SetTexture("Interface\\Buttons\\WHITE8X8")
+    page.divider:SetVertexColor(unpack(ns.Skin.colors.divider))
+    page.divider:SetHeight(1)
 
+    UI.BuildDashboard(page) -- the zones (Dashboard.lua)
     return page
 end
 
--- Shows the party buttons, the raid target button, or a note.
--- This runs 10 times a second, so it only changes what actually needs changing.
--- (Hiding and re-showing a button, even for an instant, makes the game drop a
--- click that's in progress.)
+-- Places the status line, bar and the zones under however many lines the
+-- group takes. Only moves things when something changed.
+local function LayOut(page, lines, busy, hasStatus)
+    local key = lines .. (busy and "b" or "") .. (hasStatus and "s" or "")
+    if page.layoutKey == key then
+        return
+    end
+    page.layoutKey = key
+    local y = GROUP_TOP + 22 + lines * MEMBER_ROW + 4
+    page.status:ClearAllPoints()
+    page.status:SetPoint("TOPLEFT", 20, -y)
+    page.status:SetPoint("TOPRIGHT", -(busy and 110 or 20), -y)
+    page.cancelButton:ClearAllPoints()
+    page.cancelButton:SetPoint("TOPRIGHT", -20, -(y - 4))
+    if hasStatus or busy then
+        y = y + 20
+    end
+    page.bar:ClearAllPoints()
+    page.bar:SetPoint("TOPLEFT", 20, -y)
+    page.bar:SetPoint("TOPRIGHT", -20, -y)
+    if busy then
+        y = y + 24
+    end
+    page.divider:ClearAllPoints()
+    page.divider:SetPoint("TOPLEFT", 16, -(y + 4))
+    page.divider:SetPoint("TOPRIGHT", -16, -(y + 4))
+    UI.PlaceDashboard(y + 12)
+end
+
+-- Shows the party lines, the raid target button, or a note. Returns how many
+-- lines that takes. This runs 10 times a second, so it only changes what
+-- actually needs changing. (Hiding and re-showing a button, even for an
+-- instant, makes the game drop a click that's in progress.)
 local function RefreshPartners(page, busy)
     local names, inRaid = {}, false
     local noteText
@@ -182,18 +231,32 @@ local function RefreshPartners(page, busy)
     else
         names, inRaid = GetPartyNames()
         if not inRaid and #names == 0 then
-            noteText = "Invite someone to your group to compare quests."
+            noteText = "You're not in a group. Your zones are below; invite a friend to compare quests."
         end
     end
 
-    for i, button in ipairs(page.partyButtons) do
+    for i, row in ipairs(page.memberRows) do
         local name = names[i]
-        if name and button.partner ~= name then
-            button.partner = name
-            button:SetText(name)
+        if name then
+            local unit = ns.FindGroupUnit(name)
+            local level = unit and UnitLevel(unit) or 0
+            local compared = ns.Compare.GetSaved(name) ~= nil
+            local key = name .. level .. (compared and "c" or "")
+            if row.key ~= key then
+                row.key, row.partner = key, name
+                local classFile = unit and select(2, UnitClass(unit))
+                row.name:SetText(UI.ListHelpers.ClassColoredName(name, classFile))
+                row.info:SetText(((level > 0) and ("Level %d  ·  "):format(level) or "")
+                    .. (compared and "compared" or "not compared yet"))
+                row.compare:SetText(compared and "Compare again" or "Compare")
+                row.compare:SetWidth(compared and 96 or ROW_BUTTON)
+                row.open:SetShown(compared)
+            end
         end
-        button:SetEnabled(not busy)
-        button:SetShown(name ~= nil)
+        row.compare:SetEnabled(not busy)
+        if row:IsShown() ~= (name ~= nil) then
+            row:SetShown(name ~= nil)
+        end
     end
 
     page.targetButton:SetEnabled(not busy)
@@ -203,6 +266,7 @@ local function RefreshPartners(page, busy)
         page.note:SetText(noteText)
     end
     page.note:SetShown(noteText ~= nil)
+    return math.max(1, inRaid and 1 or #names)
 end
 
 -- Shows a countdown on the bar: full at the start of the wait, empty when time runs out.
@@ -221,15 +285,18 @@ end
 
 local function RefreshComparePage(page)
     local status = ns.Comm and ns.Comm.GetStatus()
-    RefreshPartners(page, status ~= nil)
+    local lines = RefreshPartners(page, status ~= nil)
 
     if not status then
         page.bar:Hide()
         page.cancelButton:Hide()
-        page.status:SetText(ns.Comm and ns.Comm.lastResult or "")
+        local last = ns.Comm and ns.Comm.lastResult or ""
+        page.status:SetText(last)
+        LayOut(page, lines, false, last ~= "")
         return
     end
 
+    LayOut(page, lines, true, true)
     page.bar:Show()
     page.cancelButton:Show()
     local who = status.partner
@@ -255,12 +322,12 @@ end
 -- Tabs
 ---------------------------------------------------------------------------
 
--- Remakes the tab row: "Compare", "My list", then one tab per person you've
+-- Remakes the tab row: "Dashboard", "My list", then one tab per person you've
 -- compared with.
 local function RefreshTabs()
     local f = window
-    local labels = { "Compare", "My list" }
-    local keys = { false, UI.MYLIST } -- what each tab opens (false: Compare)
+    local labels = { "Dashboard", "My list" }
+    local keys = { false, UI.MYLIST } -- what each tab opens (false: Dashboard)
     -- "My list (9)": how many quests on it are left to do.
     local done, total = ns.MyList.Progress()
     if total > done then
@@ -285,7 +352,7 @@ local function RefreshTabs()
             f.tabs[i] = tab
         end
         tab.partner = keys[i] or nil
-        -- Partner tabs can be closed; Compare and My list always stay.
+        -- Partner tabs can be closed; Dashboard and My list always stay.
         tab:SetClosable(tab.partner ~= nil and tab.partner ~= UI.MYLIST)
         tab:SetLabel(label)
         tab:ClearAllPoints()
@@ -315,7 +382,7 @@ function UI.ClosePartner(partner)
     end
     ns.Compare.Forget(partner)
     if UI.selected == partner then
-        UI.selected = nil -- back to the Compare tab
+        UI.selected = nil -- back to the Dashboard
     end
     ns.Print(("Closed %s's tab. Compare with them again any time to bring it back."):format(partner))
     UI.ShowPage()
@@ -346,6 +413,7 @@ function UI.ShowPage()
         end
         window.comparePage:Show()
         UI.Refresh()
+        UI.RenderDashboard()
     end
 end
 
@@ -528,12 +596,11 @@ local function BuildWindow()
 
     f:SetScript("OnShow", function()
         UI.FitWindow() -- each time, in case your screen size or UI scale changed
-        f.comparePage.count:SetFormattedText("You have completed %d quests.", #ns.GetCompletedQuestIDs())
         ns.Try(UI.ShowPage)
         ns.Tour.MaybeStart() -- the tour, the very first time
     end)
 
-    -- Keeps the countdown moving while the Compare tab is open.
+    -- Keeps the countdown moving while the Dashboard is open.
     local sinceRefresh = 0
     f:SetScript("OnUpdate", function(_, elapsed)
         sinceRefresh = sinceRefresh + elapsed
@@ -546,7 +613,7 @@ local function BuildWindow()
     return f
 end
 
--- Updates the Compare tab (called 10 times a second while it's open).
+-- Updates the Dashboard's group part (called 10 times a second while it's open).
 function UI.Refresh()
     if window and window:IsShown() and not UI.selected then
         RefreshComparePage(window.comparePage)
@@ -624,7 +691,7 @@ end
 ---------------------------------------------------------------------------
 
 local events = CreateFrame("Frame")
--- People joining or leaving the group change the party buttons.
+-- People joining or leaving the group change the party lines.
 events:RegisterEvent("GROUP_ROSTER_UPDATE")
 -- Turning in, picking up or dropping a quest changes your list.
 events:RegisterEvent("QUEST_TURNED_IN")
@@ -641,7 +708,7 @@ events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 local redrawPending = false
 events:SetScript("OnEvent", function(_, event)
     if event == "GROUP_ROSTER_UPDATE" then
-        UI.Refresh() -- the party buttons on the Compare tab
+        UI.Refresh() -- the party lines on the Dashboard
     end
     -- People joining or leaving also change My list's group line.
     if not redrawPending then
@@ -650,6 +717,7 @@ events:SetScript("OnEvent", function(_, event)
         C_Timer.After(1, function()
             redrawPending = false
             ns.Try(UI.RenderList) -- draws whichever list tab is open
+            ns.Try(UI.RenderDashboard) -- your zones, if the Dashboard is open
             ns.Try(UI.RefreshTabs) -- "My list (9)" counts down as you turn quests in
         end)
     end
