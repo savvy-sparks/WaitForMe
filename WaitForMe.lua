@@ -16,6 +16,12 @@ end
 -- Some UIs hide the game's error popups, so without this a broken click looks
 -- like nothing happened.
 function ns.Try(fn, ...)
+    if type(fn) ~= "function" then
+        -- A missing function: say where it was called from, to find it fast.
+        local where = debugstack and debugstack(2, 1, 0) or "?"
+        ns.Print("|cffff6666Something went wrong:|r a missing function, called from %s", strtrim(where or "?"))
+        return
+    end
     local ok, err = pcall(fn, ...)
     if not ok then
         ns.Print("|cffff6666Something went wrong:|r %s", tostring(err))
@@ -379,6 +385,7 @@ local function PrintHelp()
     print("  /wfm reset - put the window back to its first size and place")
     print("  /wfm flights - list the flight paths from the last flight map, and what they matched")
     print("  /wfm trainer - what Wait For Me saw at the last trainer you opened")
+    print("  /wfm tracker - show or hide the Wait For Me quest tracker")
 end
 
 ---------------------------------------------------------------------------
@@ -448,6 +455,8 @@ HandleSlash = function(msg)
         end
     elseif cmd == "skills" then
         ns.MyList.PrintSkills()
+    elseif cmd == "tracker" then
+        ns.Tracker.Toggle()
     elseif cmd == "tour" then
         ns.Tour.Start()
     elseif cmd == "flights" then

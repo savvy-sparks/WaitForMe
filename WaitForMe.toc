@@ -32,4 +32,5 @@ MyListPage.lua
 Dashboard.lua
 ToDoEditor.lua
 InfoPanel.lua
+Tracker.lua
 Tour.lua

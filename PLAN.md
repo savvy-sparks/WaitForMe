@@ -81,7 +81,7 @@ Versions: we keep the v2.x.x numbering (v2.0.0 and v2.1.0 are out). New features
 
 Why: she wants Wait For Me info one click away while playing. Her Questie tracker broke, so she uses EllesmereUI's. Other addons' trackers can't be extended reliably, so Wait For Me gets its own on-screen tracker, friendly with any map, tracker or UI addon because it touches none of them. Not a quest log replacement: L, the map and MapWise stay as they are.
 
-1. **The tracker.**
+1. **The tracker.** *Built 2026-12-28 (Tracker.lua), tested and approved 2026-12-31 (game icons, resize from the bottom, flat menus, bigger text, only your zone open by default); turned on with `/wfm tracker` until the first-time choice exists. "Wait For Me details" opens the main window's Info for now, until the popup (step 3).*
    - Shows every quest in your log; new quests are tracked as soon as you get them. Untrack hides a quest from the tracker only.
    - Grouped by zone: the zone you're in first, then A to Z, easiest first inside. Zone headings collapse. A header ("Quests 15/40") collapses the whole tracker.
    - Movable; lock and unlock from the right-click menu.

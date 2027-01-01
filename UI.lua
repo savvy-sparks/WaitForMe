@@ -429,7 +429,9 @@ local menu -- built the first time it's needed
 -- Shows a small menu at the mouse. items is a list of
 -- { label = "Add to My list", action = function }. Clicking one runs it and
 -- closes the menu; so does clicking anywhere else, or pressing Escape.
-function UI.ShowMenu(title, items)
+-- items: { label, action, tip }. opts (optional): { bigTitle = true } shows
+-- the title larger and in white, e.g. the quest a menu is for.
+function UI.ShowMenu(title, items, opts)
     if not menu then
         menu = CreateFrame("Frame", "WaitForMeMenu", UIParent)
         menu:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -466,6 +468,15 @@ function UI.ShowMenu(title, items)
     end
     menu.away = 0
 
+    -- The title: small and in the accent color, or larger and white.
+    local big = opts and opts.bigTitle
+    menu.title:SetFontObject(big and "GameFontHighlight" or "GameFontNormalSmall")
+    if big then
+        ns.Skin.Color(menu.title, "text")
+    else
+        ns.Skin.Color(menu.title, "accent")
+    end
+    local top = big and 26 or 22
     menu.title:SetText(title or "")
     -- A long list (like the dungeons) goes in two wider columns, so it isn't
     -- taller than the screen.
@@ -475,27 +486,51 @@ function UI.ShowMenu(title, items)
     for i, item in ipairs(items) do
         local button = menu.buttons[i]
         if not button then
-            button = MakeButton(menu, MENU_WIDTH - 12, "", function(self)
+            -- A flat row: left-aligned text, a soft highlight on hover.
+            button = CreateFrame("Button", nil, menu)
+            button:SetHeight(20)
+            local text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            text:SetPoint("LEFT", 8, 0)
+            text:SetPoint("RIGHT", -6, 0)
+            text:SetJustifyH("LEFT")
+            text:SetWordWrap(false)
+            button:SetFontString(text)
+            button.glow = button:CreateTexture(nil, "HIGHLIGHT")
+            button.glow:SetTexture("Interface\\Buttons\\WHITE8X8")
+            button.glow:SetAllPoints()
+            button:SetScript("OnClick", function(self)
                 menu:Hide()
                 if self.action then
                     self.action()
                 end
             end)
-            button:SetHeight(20)
+            button:HookScript("OnEnter", function(self)
+                if self.tip then
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    GameTooltip:SetText(self.tip, 1, 1, 1, 1, true)
+                    GameTooltip:Show()
+                end
+            end)
+            button:HookScript("OnLeave", function()
+                GameTooltip:Hide()
+            end)
             menu.buttons[i] = button
         end
         local column, row = math.floor((i - 1) / rows), (i - 1) % rows
         button:ClearAllPoints()
-        button:SetPoint("TOPLEFT", 6 + column * columnWidth, -22 - row * 22)
-        button:SetWidth(columnWidth - 12)
+        button:SetPoint("TOPLEFT", 4 + column * columnWidth, -top - row * 20)
+        button:SetWidth(columnWidth - 8)
+        local r, g, b = ns.Skin.Accent()
+        button.glow:SetVertexColor(r, g, b, 0.22)
         button:SetText(item.label)
         button.action = item.action
+        button.tip = item.tip
         button:Show()
     end
     for i = #items + 1, #menu.buttons do
         menu.buttons[i]:Hide()
     end
-    menu:SetSize(columns * columnWidth, 22 + rows * 22 + 6)
+    menu:SetSize(columns * columnWidth, top + rows * 20 + 6)
 
     -- Open with its top left corner at the mouse.
     local x, y = GetCursorPosition()
